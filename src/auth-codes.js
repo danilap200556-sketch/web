@@ -54,11 +54,11 @@ function createCodes({ db, cfg }) {
     if (!/^\d{6}$/.test(String(code || ''))) return false;
     return db.tx(async (c) => {
       const { rows } = await c.query(
-        `SELECT id, code_hash FROM webshop.auth_codes
-          WHERE purpose = $1 AND target = $2 AND used_at IS NULL AND expires_at > NOW() AND attempts < $3
+        `SELECT id, code_hash, (used_at IS NULL AND expires_at > NOW() AND attempts < $3) AS valid FROM webshop.auth_codes
+          WHERE purpose = $1 AND target = $2
           ORDER BY id DESC LIMIT 1 FOR UPDATE`, [purpose, target, MAX_ATTEMPTS]);
       const row = rows[0];
-      if (!row) return false;
+      if (!row?.valid) return false;
       if (safeEqual(row.code_hash, codeHash(purpose, target, code))) {
         await c.query('UPDATE webshop.auth_codes SET used_at = NOW() WHERE id = $1', [row.id]);
         return true;

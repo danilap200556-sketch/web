@@ -338,6 +338,11 @@ const SCHEMA = [
   `ALTER TABLE webshop.ext_products ADD COLUMN IF NOT EXISTS hidden_images INTEGER[] NOT NULL DEFAULT '{}'`,
   `ALTER TABLE webshop.ext_products ADD COLUMN IF NOT EXISTS images_scan TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE webshop.ext_products ADD COLUMN IF NOT EXISTS images_scan_at TIMESTAMPTZ`,
+  // Регистрация по почте. До этой версии у каждого клиента был телефон, а почта гостя служила контактом для заказа.
+  `ALTER TABLE webshop.customers ALTER COLUMN phone DROP NOT NULL`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS customers_primary_email_uq ON webshop.customers (lower(email))
+     WHERE (phone IS NULL OR password_hash IS NOT NULL) AND email <> ''`,
+  `DROP INDEX IF EXISTS webshop.customers_email_login_uq`,
 ];
 
 module.exports = { SCHEMA };

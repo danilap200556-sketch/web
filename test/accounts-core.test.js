@@ -180,7 +180,7 @@ test('аккаунты: пароль, почта как логин, занята
   assert.equal((await accounts.byLogin(' a@X.RU ')).id, a1.id);
   await accounts.setProfile(a2.id, { name: 'Два', email: 'a@x.ru' });   // без пароля почта ещё никого не блокирует
   await assert.rejects(accounts.setPassword(a2.id, 'password-2'), { code: 'email-taken' });
-  await accounts.markEmailVerified(a1.id);
+  await accounts.markEmailVerified(a1.id, 'a@x.ru');
   assert.ok((await accounts.byId(a1.id)).email_verified_at);
   await accounts.setProfile(a1.id, { name: 'Один Новый', email: 'a@x.ru' });   // та же почта: подтверждение не сбрасывается
   assert.ok((await accounts.byId(a1.id)).email_verified_at);
@@ -191,4 +191,32 @@ test('аккаунты: пароль, почта как логин, занята
   await assert.rejects(accounts.bindTelegram(a2.id, 777001), { code: 'tg-taken' });
   await accounts.touchLogin(a1.id);
   assert.ok((await accounts.byId(a1.id)).last_login_at);
+});
+
+test('последний код на почту одноразовый, прежний код после него не действует', async () => {
+  const { codes } = shop.services;
+  const args = { target: 'resend@example.test', purpose: 'login-email', channel: 'mail' };
+  const first = await codes.issue(args);
+  await shiftCodes(args.target, '2 minutes');
+  const second = await codes.issue(args);
+  assert.equal(await codes.verify({ ...args, code: second.code }), true);
+  assert.equal(await codes.verify({ ...args, code: first.code }), false);
+  await shiftCodes(args.target, '2 minutes');
+  const expired = await codes.issue(args);
+  await shiftCodes(args.target, '11 minutes');
+  assert.equal(await codes.verify({ ...args, code: expired.code }), false);
+});
+
+test('параллельная регистрация по почте создаёт один кабинет, подтверждение привязано к адресу', async () => {
+  const { accounts } = shop.services;
+  const email = 'parallel@example.test';
+  const [a, b] = await Promise.all([accounts.ensureByVerifiedEmail(email), accounts.ensureByVerifiedEmail(email.toUpperCase())]);
+  assert.equal(a.id, b.id);
+  const { customer } = await accounts.ensureByVerifiedPhone('79160001684');
+  await accounts.setProfile(customer.id, { email });
+  assert.equal(await accounts.markEmailVerified(customer.id, email), false);
+  await accounts.setProfile(customer.id, { email: 'current@example.test' });
+  assert.equal(await accounts.markEmailVerified(customer.id, 'stale@example.test'), false);
+  assert.equal((await accounts.byId(customer.id)).email_verified_at, null);
+  assert.equal(await accounts.markEmailVerified(customer.id, 'current@example.test'), true);
 });

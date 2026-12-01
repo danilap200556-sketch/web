@@ -1,10 +1,11 @@
 'use strict';
 // Личный кабинет покупателя: вход (SMS, Telegram, почта и пароль), выход, кабинет.
 // Состояние входа лежит в req.customer (его выставляет app.js по cookie сессии).
-const { normalizePhone, dateFmt } = require('../util');
+const { isEmail, normalizePhone, dateFmt } = require('../util');
 const { hashPassword, verifyPassword } = require('../security');
 const { CodeError } = require('../auth-codes');
 const { SmsError } = require('../sms');
+const { MailError } = require('../mail');
 const { AccountError } = require('../accounts');
 const sec = require('../security');
 const views = require('../accountviews');
@@ -14,8 +15,8 @@ module.exports = function mount(app, services, shopCtx, send) {
   const { cfg, db, pages, accounts, sessions, codes, sms, mail, bot } = services;
   const { cookieOpts } = app.locals.cookies;
 
-  const loginOn = () => sms.enabled() || bot.enabled();
-  const tabs = () => [bot.enabled() && 'tg', sms.enabled() && 'sms', 'pw'].filter(Boolean);
+  const loginOn = () => mail.enabled() || sms.enabled() || bot.enabled();
+  const tabs = () => [mail.enabled() && 'email', bot.enabled() && 'tg', sms.enabled() && 'sms', 'pw'].filter(Boolean);
   const tgLimiter = new sec.RateLimiter(20, 10 * 60_000);   // ссылки входа на один адрес: не засорять таблицу
   const loginLimiter = new sec.RateLimiter(5, 15 * 60_000); // неудачные пароли: пять за 15 минут на адресат и на пару «адрес + IP»
   const forgotLimiter = new sec.RateLimiter(5, 15 * 60_000);
@@ -32,23 +33,27 @@ module.exports = function mount(app, services, shopCtx, send) {
   };
 
   // tg: { step, token, url } для вкладки Telegram
-  function loginPage(req, res, status, { tab = '', step = 'phone', phone = '', next = '', error = '', login = '', tg = { step: 'start' } } = {}) {
+  function loginPage(req, res, status, { tab = '', step = 'start', phone = '', email = '', next = '', error = '', login = '', tg = { step: 'start' } } = {}) {
     const t = tabs();
     const cur = t.includes(tab) ? tab : t[0];
     page(req, res, status, 'Вход', views.loginView({ tabs: t, tab: cur, next, error, panes: {
+      email: views.emailPane({ step, email, next }),
       sms: views.smsPane({ step, phone, next }),
       tg: views.tgPane({ ...tg, next }),
       pw: views.pwPane({ next, login }),
     } }));
   }
 
-  // Подтверждённый телефон -> клиент и «свежая» сессия (пароль можно сменить без старого)
+  async function openSession(req, res, customer, fresh = false) {
+    const token = await sessions.create(customer.id, { ip: req.ip || '', ua: req.get('user-agent') || '', fresh });
+    res.cookie(sessions.cookieName, token, cookieOpts(cfg.customer.sessionDays * 86400_000));
+    await accounts.touchLogin(customer.id);
+  }
+
   async function startSession(req, res, phone, { telegramId = null } = {}) {
     const { customer, created } = await accounts.ensureByVerifiedPhone(phone, {});
     if (telegramId) await accounts.bindTelegram(customer.id, telegramId);
-    const token = await sessions.create(customer.id, { ip: req.ip || '', ua: req.get('user-agent') || '', fresh: true });
-    res.cookie(sessions.cookieName, token, cookieOpts(cfg.customer.sessionDays * 86400_000));
-    await accounts.touchLogin(customer.id);
+    await openSession(req, res, customer, true);
     return { customer, created };
   }
 
@@ -56,6 +61,50 @@ module.exports = function mount(app, services, shopCtx, send) {
     if (!loginOn()) return notFound(res);
     if (req.customer) return res.redirect('/account');
     loginPage(req, res, 200, { tab: String(req.query.tab || ''), next: safeNext(req.query.next) });
+  });
+
+  // ---------- Код на почту ----------
+  const loginEmail = (body) => typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+
+  app.post('/login/email/send', shopCtx, async (req, res, next) => {
+    try {
+      if (!mail.enabled()) return notFound(res);
+      const email = loginEmail(req.body);
+      const nx = safeNext(req.body.next);
+      const show = (status, error, step = 'email') => loginPage(req, res, status, { tab: 'email', email, step, next: nx, error });
+      if (!isEmail(email)) return show(422, 'Проверьте адрес электронной почты.');
+      if (req.body.consent !== 'on' && req.body.consent !== '1') return show(422, 'Нужно согласие на обработку персональных данных.');
+      try {
+        const { code } = await codes.issue({ purpose: 'login-email', channel: 'mail', target: email, ip: req.ip || '' });
+        await mail.send({ to: { address: email, name: '' }, subject: `Код для входа в ${req.ctx.settings.shopName}`,
+          text: `${code} — ваш код для входа в ${req.ctx.settings.shopName}. Он действует 10 минут. Если вы не запрашивали код, проигнорируйте письмо.` });
+      } catch (e) {
+        if (e instanceof CodeError) return show(429, 'Слишком часто. Подождите минуту перед повторным запросом.');
+        if (!(e instanceof MailError)) throw e;
+        console.warn('[mail]', e.message);
+        return show(502, 'Не удалось отправить письмо. Попробуйте позже или выберите другой способ входа.');
+      }
+      show(200, '', 'code');
+    } catch (e) { next(e); }
+  });
+
+  app.post('/login/email/verify', shopCtx, async (req, res, next) => {
+    try {
+      if (!mail.enabled()) return notFound(res);
+      const email = loginEmail(req.body);
+      const nx = safeNext(req.body.next);
+      const ok = isEmail(email) && await codes.verify({ purpose: 'login-email', target: email, code: String(req.body.code || '').trim() });
+      if (!ok) return loginPage(req, res, 422, { tab: 'email', step: 'code', email, next: nx, error: 'Неверный или просроченный код. Проверьте последнее письмо или запросите новый код.' });
+      let customer;
+      try {
+        customer = await accounts.ensureByVerifiedEmail(email);
+      } catch (e) {
+        if (!(e instanceof AccountError)) throw e;
+        return loginPage(req, res, 409, { tab: 'email', email, next: nx, error: e.message });
+      }
+      await openSession(req, res, customer, true);
+      res.redirect(nx || '/account');
+    } catch (e) { next(e); }
   });
 
   // ---------- SMS ----------
@@ -146,7 +195,7 @@ module.exports = function mount(app, services, shopCtx, send) {
       const nx = safeNext(req.body.next);
       const login = String(req.body.login || '').trim().slice(0, 120);
       const password = String(req.body.password || '').slice(0, 200);
-      const who = `acc:${normalizePhone(login) || login.toLowerCase()}`;
+      const who = `acc:${isEmail(login) ? login.toLowerCase() : normalizePhone(login) || login.toLowerCase()}`;
       const pair = `${req.ip || 'x'}|${who}`;
       const show = (status, error) => loginPage(req, res, status, { tab: 'pw', next: nx, login, error });
       if (loginLimiter.blocked(who) || loginLimiter.blocked(pair)) return show(429, 'Слишком много попыток. Подождите 15 минут или войдите по коду.');
@@ -154,9 +203,7 @@ module.exports = function mount(app, services, shopCtx, send) {
       const ok = customer ? accounts.checkPassword(customer, password) : (verifyPassword(password, DUMMY_HASH), false);
       if (!ok) { loginLimiter.fail(who); loginLimiter.fail(pair); return show(422, 'Неверный логин или пароль'); }
       loginLimiter.reset(who); loginLimiter.reset(pair);
-      const token = await sessions.create(customer.id, { ip: req.ip || '', ua: req.get('user-agent') || '' });
-      res.cookie(sessions.cookieName, token, cookieOpts(cfg.customer.sessionDays * 86400_000));
-      await accounts.touchLogin(customer.id);
+      await openSession(req, res, customer);
       res.redirect(nx || '/account');
     } catch (e) { next(e); }
   });
@@ -165,7 +212,7 @@ module.exports = function mount(app, services, shopCtx, send) {
   const sendMail = (msg) => { mail.send(msg).catch((e) => console.warn('[mail]', e.message)); };   // не ждём: ответ не зависит от почты
 
   async function sendVerifyEmail(req, customer) {
-    if (!mail.enabled() || !customer.email) return;
+    if (!mail.enabled() || !customer.email || customer.email_verified_at) return;
     try {
       const { token } = await codes.issueToken({ purpose: 'verify-email', target: `${customer.id}:${customer.email.toLowerCase()}`, hours: 72, ip: req.ip || '' });
       sendMail({ to: customer.email, subject: `Подтвердите почту на ${req.ctx.settings.shopName}`,
@@ -209,9 +256,7 @@ module.exports = function mount(app, services, shopCtx, send) {
       const target = await codes.consumeToken({ purpose: 'reset-mail', token: String(req.body.token || '') });
       const customer = target ? await accounts.byId(Number(target)) : null;
       if (!customer) return page(req, res, 422, 'Ссылка устарела', views.messageView({ title: 'Ссылка устарела', text: 'Ссылка уже использована или её срок вышел. Запросите новую на странице «Забыли пароль».' }));
-      const token = await sessions.create(customer.id, { ip: req.ip || '', ua: req.get('user-agent') || '', fresh: true });
-      res.cookie(sessions.cookieName, token, cookieOpts(cfg.customer.sessionDays * 86400_000));
-      await accounts.touchLogin(customer.id);
+      await openSession(req, res, customer, true);
       res.redirect('/account/password');
     } catch (e) { next(e); }
   });
@@ -220,12 +265,10 @@ module.exports = function mount(app, services, shopCtx, send) {
     try {
       const target = await codes.consumeToken({ purpose: 'verify-email', token: String(req.params.token).slice(0, 100) });
       const m = /^(\d+):(.+)$/.exec(target || '');
-      const customer = m ? await accounts.byId(Number(m[1])) : null;
-      if (!customer || customer.email.toLowerCase() !== m[2]) {
-        return page(req, res, 410, 'Ссылка устарела', views.messageView({ title: 'Ссылка устарела', text: 'Ссылка уже использована или адрес почты в аккаунте изменился. Запросите подтверждение заново в профиле.' }));
+      if (!m || !await accounts.markEmailVerified(Number(m[1]), m[2])) {
+        return page(req, res, 410, 'Ссылка устарела', views.messageView({ title: 'Ссылка устарела', text: 'Проверьте адрес в профиле. Ссылка могла устареть, или эта почта уже подтверждена в другом кабинете.' }));
       }
-      await accounts.markEmailVerified(customer.id);
-      page(req, res, 200, 'Почта подтверждена', views.messageView({ title: 'Почта подтверждена', text: 'Теперь на неё можно получить ссылку для сброса пароля.' }));
+      page(req, res, 200, 'Почта подтверждена', views.messageView({ title: 'Почта подтверждена', text: 'Теперь вы можете входить в кабинет по коду из письма.' }));
     } catch (e) { next(e); }
   });
 
@@ -254,14 +297,14 @@ module.exports = function mount(app, services, shopCtx, send) {
       const orders = (await db.query(
         'SELECT number, token, status, total, created_at FROM webshop.orders WHERE customer_id = $1 ORDER BY created_at DESC, id DESC LIMIT 50', [req.customer.id])).rows;
       page(req, res, 200, 'Личный кабинет', views.accountHome({
-        customer: req.customer, status: req.ctx.customer.status, orders, fmt, shopName: req.ctx.settings.shopName, botOn: bot.enabled(),
+        customer: req.customer, status: req.ctx.customer.status, orders, fmt, shopName: req.ctx.settings.shopName, botOn: bot.enabled() && Boolean(req.customer.phone),
       }));
     } catch (e) { next(e); }
   });
 
   // ---------- Telegram в кабинете ----------
   const tgGuard = (req, res) => {
-    if (!bot.enabled()) { notFound(res); return true; }
+    if (!bot.enabled() || (req.customer && !req.customer.phone)) { notFound(res); return true; }
     return needLogin(req, res);
   };
 
@@ -357,15 +400,14 @@ module.exports = function mount(app, services, shopCtx, send) {
   app.post('/account/profile', shopCtx, async (req, res, next) => {
     try {
       if (needLogin(req, res)) return;
-      const before = req.customer.email.toLowerCase();
       let updated;
       try {
         updated = await accounts.setProfile(req.customer.id, { name: req.body.name, email: req.body.email });
       } catch (e) {
         if (!(e instanceof AccountError)) throw e;
-        return page(req, res, 422, 'Профиль', views.profileView({ customer: { ...req.customer, name: String(req.body.name || ''), email: String(req.body.email || '') }, error: e.message, mailOn: mail.enabled() }));
+        return page(req, res, 422, 'Профиль', views.profileView({ customer: { ...req.customer, name: String(req.body.name || ''), email: req.customer.phone ? String(req.body.email || '') : req.customer.email }, error: e.message, mailOn: mail.enabled() }));
       }
-      if (updated.email && updated.email.toLowerCase() !== before) await sendVerifyEmail(req, updated);
+      await sendVerifyEmail(req, updated);
       res.redirect('/account/profile?saved=1');
     } catch (e) { next(e); }
   });

@@ -156,3 +156,17 @@ test('уведомление сотрудникам и карточка зака
   const page = (await adm.get(`/admin/orders/${orderId}`)).text;
   assert.match(page, /Скидка «Серебро» 3%/);
 });
+
+test('гостевой заказ с почтой существующего кабинета сохраняет контакты только в заказе покупателя с паролем', async () => {
+  const { accounts } = shop.services;
+  const phone = '79160001685';
+  const email = 'order-contact@example.test';
+  const emailBuyer = await accounts.ensureByVerifiedEmail(email);
+  const { customer } = await accounts.ensureByVerifiedPhone(phone);
+  await accounts.setPassword(customer.id, 'checkout-pass-test');
+  const o = await order((await placeOrder(shop, pidA, { phone, email })).orderId);
+  assert.equal(o.email, email);
+  assert.equal(o.customer_id, customer.id);
+  assert.equal((await accounts.byId(customer.id)).email, '');
+  assert.equal((await accounts.ensureByVerifiedEmail(email)).id, emailBuyer.id);
+});

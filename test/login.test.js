@@ -148,11 +148,13 @@ test('/privacy: политика, опубликованная в админке
   } finally { await pages.remove(saved.id); }
 });
 
-test('без SMS и бота вход выключен: страницы нет, ссылки в шапке нет', async () => {
+test('без SMTP, SMS и бота вход выключен: страницы нет, ссылки в шапке нет', async () => {
   const off = await startShop('login_off');
   try {
     const c = client(off.base);
     assert.equal((await c.get('/login')).status, 404);
+    assert.equal((await c.post('/login/email/send', {})).status, 404);
+    assert.equal((await c.post('/login/email/verify', {})).status, 404);
     assert.equal((await c.post('/login/sms/send', { phone: '+7 916 000 02 01', consent: 'on' })).status, 404);
     assert.ok(!/href="\/login"/.test((await c.get('/')).text));
   } finally { await off.stop(); }
@@ -232,9 +234,10 @@ test('вход через Telegram: Telegram занят другим аккау�
   assert.equal((await c.get('/account')).status, 302);
 });
 
-test('вкладки входа: Telegram и SMS, по умолчанию Telegram', async () => {
+test('вкладки входа: почта, Telegram и SMS, по умолчанию код на почту', async () => {
   const r = await client(shop.base).get('/login');
-  assert.match(r.text, /Войти через Telegram|Открыть Telegram/);
+  assert.match(r.text, /action="\/login\/email\/send"/);
+  assert.match((await client(shop.base).get('/login?tab=tg')).text, /Войти через Telegram/);
   assert.match(r.text, /href="\/login\?tab=sms"/);
   const sms2 = await client(shop.base).get('/login?tab=sms');
   assert.match(sms2.text, /action="\/login\/sms\/send"/);
@@ -246,7 +249,7 @@ async function accountWithPassword(phone, { email = '', password = 'password-1',
   const { customer } = await accounts.ensureByVerifiedPhone(phone, { name: 'Покупатель' });
   if (email) await accounts.setProfile(customer.id, { name: 'Покупатель', email });
   await accounts.setPassword(customer.id, password);
-  if (verified) await accounts.markEmailVerified(customer.id);
+  if (verified) await accounts.markEmailVerified(customer.id, email);
   return customer;
 }
 const pwLogin = (c, login, password, extra = {}) => c.post('/login/password', { login, password, ...extra }, ip());
@@ -531,4 +534,103 @@ test('без бота раздела Telegram нет', async () => {
     assert.ok(!/Telegram/.test(page.text));
     assert.equal((await c.get('/account/telegram')).status, 404);
   } finally { await only.stop(); }
+});
+
+const sendEmailCode = (c, email, extra = {}) => c.post('/login/email/send', { email, consent: 'on', ...extra }, ip());
+const verifyEmailCode = (c, email, code, extra = {}) => c.post('/login/email/verify', { email, code, ...extra }, ip());
+const lastEmailCode = () => /^(\d{6}) /.exec(mailbox.at(-1).text)[1];
+
+test('регистрация только с SMTP: подтверждение, кабинет, повторный вход и пароль без телефона', async () => {
+  const only = await startShop('login_mail_only', {
+    SMTP_HOST: 'smtp.test', SMTP_FROM: 'shop@example.test', SMTP_USER: 'shop', SMTP_PASS: 'test',
+  }, { app: { mailTransport } });
+  try {
+    const c = client(only.base);
+    const email = '79161234567@example.test';
+    const find = () => only.db.query('SELECT * FROM webshop.customers WHERE lower(email) = $1', [email]);
+    assert.match((await c.get('/')).text, /href="\/login"/);
+    const login = await c.get('/login?next=%2Fcheckout');
+    assert.match(login.text, /action="\/login\/email\/send"/);
+    assert.doesNotMatch(login.text, /tab=sms|tab=tg|name="phone"/);
+    const sent = await sendEmailCode(c, email.toUpperCase(), { next: '/checkout' });
+    assert.equal(sent.status, 200);
+    assert.match(sent.text, /action="\/login\/email\/verify"/);
+    assert.equal(mailbox.at(-1).to[0].address, email);
+    assert.equal((await find()).rowCount, 0);
+    const code = lastEmailCode();
+    assert.equal((await verifyEmailCode(c, email, code === '000000' ? '000001' : '000000')).status, 422);
+    assert.equal((await c.get('/account')).status, 302);
+    assert.equal((await verifyEmailCode(c, email, code, { next: '/checkout' })).location, '/checkout');
+    assert.equal((await verifyEmailCode(client(only.base), email, code)).status, 422);
+    const [buyer] = (await find()).rows;
+    assert.equal(buyer.phone, null);
+    assert.ok(buyer.email_verified_at);
+    assert.match((await c.get('/account')).text, /79161234567@example.test/);
+    const profile = await c.post('/account/profile', { name: 'Покупатель', email });
+    assert.equal(profile.status, 302);
+    assert.equal((await c.post('/account/profile', { name: 'Покупатель', email: '' })).status, 422);
+    assert.equal((await c.post('/account/password', { password: 'pass-email-1', password2: 'pass-email-1' })).status, 302);
+    assert.equal((await pwLogin(client(only.base), email, 'pass-email-1')).location, '/account');
+    await only.db.query("UPDATE webshop.auth_codes SET created_at = NOW() - INTERVAL '2 minutes' WHERE target = $1", [email]);
+    const returning = client(only.base);
+    assert.equal((await sendEmailCode(returning, email)).status, 200);
+    assert.equal((await verifyEmailCode(returning, email, lastEmailCode(), { next: '//example.test' })).location, '/account');
+    assert.deepEqual((await find()).rows.map((r) => r.id), [buyer.id]);
+  } finally { await only.stop(); }
+});
+
+test('код на почту открывает подтверждённый кабинет и не связывает гостевые заказы по контактной почте', async () => {
+  const email = 'legacy@example.test';
+  const verified = await accountWithPassword('79160001681', { email, verified: true });
+  const mine = await addOrder(verified.id);
+  const c = client(shop.base);
+  await sendEmailCode(c, email);
+  assert.equal((await verifyEmailCode(c, 'LEGACY@example.test', lastEmailCode())).location, '/account');
+  assert.match((await c.get('/account')).text, new RegExp(mine.token));
+  const contact = 'guest-contact@example.test';
+  const guest = (await shop.db.query('INSERT INTO webshop.customers (phone, email) VALUES ($1, $2) RETURNING id', ['79160001682', contact])).rows[0];
+  const other = await addOrder(guest.id);
+  const fresh = client(shop.base);
+  await sendEmailCode(fresh, contact);
+  assert.equal((await verifyEmailCode(fresh, contact, lastEmailCode())).location, '/account');
+  assert.doesNotMatch((await fresh.get('/account')).text, new RegExp(other.token));
+  assert.equal((await fresh.get('/account/telegram')).status, 404);
+  assert.equal((await shop.db.query('SELECT id FROM webshop.customers WHERE email = $1 AND phone IS NULL', [contact])).rowCount, 1);
+});
+
+test('регистрация по почте проверяет согласие, адрес, лимит отправок и результат SMTP', async () => {
+  const c = client(shop.base);
+  const n = mailbox.length;
+  assert.equal((await sendEmailCode(c, 'missing-at')).status, 422);
+  assert.equal((await sendEmailCode(c, 'a@example.test,b@example.test')).status, 422);
+  assert.equal((await sendEmailCode(c, 'consent@example.test', { consent: '' })).status, 422);
+  assert.equal(mailbox.length, n);
+  const email = 'limit@example.test';
+  assert.equal((await sendEmailCode(c, email)).status, 200);
+  assert.equal((await sendEmailCode(c, email.toUpperCase())).status, 429);
+  assert.equal(mailbox.length, n + 1);
+  const { MailError } = require('../src/mail');
+  const failing = test.mock.method(shop.services.mail, 'send', async () => { throw new MailError('SMTP offline'); });
+  try {
+    const failed = await sendEmailCode(c, 'offline@example.test');
+    assert.equal(failed.status, 502);
+    assert.match(failed.text, /Не удалось отправить письмо/);
+    assert.doesNotMatch(failed.text, /action="\/login\/email\/verify"/);
+  } finally { failing.mock.restore(); }
+});
+
+test('код на почту не открывает старый кабинет с неподтверждённым адресом', async () => {
+  const email = 'unverified@example.test';
+  await accountWithPassword('79160001683', { email });
+  const c = client(shop.base);
+  assert.equal((await sendEmailCode(c, email)).status, 200);
+  assert.equal((await verifyEmailCode(c, email, lastEmailCode())).status, 409);
+  assert.equal((await c.get('/account')).status, 302);
+  assert.equal((await pwLogin(c, '79160001683', 'password-1')).status, 302);
+  const before = mailbox.length;
+  assert.equal((await c.post('/account/profile', { email })).status, 302);
+  const mail = await waitMail(before + 1);
+  const link = /https:\/\/shop\.test(\/login\/verify-email\/[\w-]+)/.exec(mail.text)[1];
+  assert.equal((await c.get(link)).status, 200);
+  assert.ok((await shop.services.accounts.byPhone('79160001683')).email_verified_at);
 });

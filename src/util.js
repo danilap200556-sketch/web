@@ -34,7 +34,8 @@ function formatPhone(p) {
 }
 
 function isEmail(s) {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(s || '')) && s.length <= 120;
+  const mailbox = /^[^\s@<>,;:"()\\\[\]\x00-\x1f\x7f]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)*\.[\p{L}\p{N}-]{2,}$/u;
+  return typeof s === 'string' && s.length <= 120 && mailbox.test(s);
 }
 
 // Строка из формы: обрезаем, схлопываем пробелы, ограничиваем длину.

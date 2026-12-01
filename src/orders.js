@@ -118,7 +118,8 @@ async function createOrder(db, { form, priced, catalog, idemKey, vid, sid, sourc
     const customerId = account ? account.customerId : (await c.query(
       `INSERT INTO webshop.customers (phone, name, email) VALUES ($1, $2, $3)
        ON CONFLICT (phone) DO UPDATE SET name = CASE WHEN webshop.customers.name = '' THEN EXCLUDED.name ELSE webshop.customers.name END,
-                                         email = CASE WHEN webshop.customers.email = '' THEN EXCLUDED.email ELSE webshop.customers.email END
+                                         email = CASE WHEN webshop.customers.email = '' AND webshop.customers.password_hash IS NULL
+                                                      THEN EXCLUDED.email ELSE webshop.customers.email END
        RETURNING id`, [form.phone, form.name, form.email])).rows[0].id;
     const seq = await c.query("SELECT nextval('webshop.order_number_seq')::text AS n");
     const number = seq.rows[0].n;

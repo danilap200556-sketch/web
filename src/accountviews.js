@@ -6,7 +6,7 @@ const { formatPhone, rub } = require('./util');
 const { STATUSES } = require('./orders');
 
 const maskPhone = (p) => (String(p).length === 11 ? `+7 (${p.slice(1, 4)}) •••-••-${p.slice(9)}` : String(p));
-const TAB_TITLES = { tg: 'Telegram', sms: 'SMS', pw: 'Почта и пароль' };
+const TAB_TITLES = { email: 'Код на почту', tg: 'Telegram', sms: 'SMS', pw: 'Почта и пароль' };
 const qs = (next) => (next ? `&next=${encodeURIComponent(next)}` : '');
 
 // Общая «коробка» для небольших страниц кабинета: заголовок, пояснение, сообщения, содержимое
@@ -77,9 +77,9 @@ const profileView = ({ customer, error = '', saved = false, mailOn = false }) =>
   title: 'Профиль', error, notice: saved ? 'Сохранено' : '',
   body: html`<form class="authform" method="post" action="/account/profile">
     <label class="field">Имя<input name="name" value="${customer.name}" autocomplete="name" maxlength="80"></label>
-    <label class="field">Электронная почта<input name="email" type="email" value="${customer.email}" autocomplete="email" maxlength="120"></label>
-    ${customer.email ? html`<p class="authnote muted">${customer.email_verified_at ? 'Почта подтверждена' : (mailOn ? 'Почта не подтверждена: мы отправили письмо со ссылкой' : 'Почта не подтверждена')}</p>` : ''}
-    <p class="authnote muted">Телефон: ${formatPhone(customer.phone)}</p>
+    <label class="field">Электронная почта<input name="email" type="email" value="${customer.email}" autocomplete="email" maxlength="120" ${customer.phone ? '' : 'readonly'}></label>
+    ${customer.email ? html`<p class="authnote muted">${customer.email_verified_at ? 'Почта подтверждена' : (mailOn ? 'Почта ещё не подтверждена. Сохраните профиль, чтобы получить письмо со ссылкой.' : 'Почта не подтверждена')}</p>` : ''}
+    ${customer.phone ? html`<p class="authnote muted">Телефон: ${formatPhone(customer.phone)}</p>` : ''}
     <button class="btn btn--lg btn--block" type="submit">Сохранить</button>
     <p class="authnote"><a class="link" href="/account">Назад в кабинет</a></p>
   </form>`,
@@ -98,6 +98,24 @@ const passwordView = ({ needOld, hasPassword, error = '', saved = false }) => bo
 
 const consentCheck = () => html`<label class="check check--consent"><input type="checkbox" name="consent" value="on" required>
   <span>Согласен на <a href="/privacy" target="_blank">обработку персональных данных</a></span></label>`;
+
+function emailPane({ step, email, next }) {
+  if (step === 'code') {
+    return html`<form class="authform" method="post" action="/login/email/verify">
+      <input type="hidden" name="email" value="${email}"><input type="hidden" name="next" value="${next}">
+      <p>Введите шестизначный код из письма на <b>${email}</b>. Код действует 10 минут.</p>
+      <label class="field">Код из письма<input class="codeinput" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required autofocus></label>
+      <button class="btn btn--lg btn--block" type="submit">Войти ${icon('arrow-right')}</button>
+      <p class="authnote"><a class="link" href="/login?tab=email${qs(next)}">Изменить адрес или запросить новый код</a></p>
+    </form>`;
+  }
+  return html`<form class="authform" method="post" action="/login/email/send">
+    <input type="hidden" name="next" value="${next}">
+    <label class="field">Электронная почта<input type="email" name="email" value="${email}" autocomplete="email" maxlength="120" required></label>
+    ${consentCheck()}
+    <button class="btn btn--lg btn--block" type="submit">Получить код на почту ${icon('arrow-right')}</button>
+  </form>`;
+}
 
 function smsPane({ step, phone, next }) {
   if (step === 'code') {
@@ -188,7 +206,7 @@ function accountHome({ customer, status, orders, fmt, shopName, botOn }) {
   return html`<section class="wrap cabinet">
     <p class="eyebrow">${icon('user')} Личный кабинет</p>
     <h1>${customer.name ? `Здравствуйте, ${customer.name}` : 'Здравствуйте!'}</h1>
-    <p class="muted cabinet__phone">${formatPhone(customer.phone)}</p>
+    <p class="muted cabinet__phone">${formatPhone(customer.phone) || customer.email}</p>
     <div class="cabinet__grid">
       <div class="cabinet__side">
         ${status.enabled ? loyaltyCard({ status, shopName }) : ''}
@@ -239,7 +257,7 @@ function privacyPage({ shopName, email, operator, siteUrl = '', phone = '' }) {
     ['2. Основные понятия', [
       '2.1. Персональные данные - любая информация, относящаяся прямо или косвенно к определённому или определяемому пользователю Сайта.',
       '2.2. Обработка персональных данных - любое действие с ними: сбор, запись, систематизация, накопление, хранение, уточнение, извлечение, использование, передача, обезличивание, блокирование, удаление, уничтожение.',
-      '2.3. Пользователь - любой посетитель Сайта. Покупатель - пользователь, оформивший заказ. Личный кабинет - раздел Сайта, доступный после входа по коду из Telegram или SMS либо по почте и паролю.',
+      '2.3. Пользователь - любой посетитель Сайта. Покупатель - пользователь, оформивший заказ. Личный кабинет - раздел Сайта, доступный после входа по коду из письма, Telegram или SMS либо по почте и паролю.',
     ]],
     ['3. Какие данные мы обрабатываем', [
       '3.1. Данные, которые вы указываете сами: имя, номер телефона, адрес электронной почты, адрес и способ доставки, комментарий к заказу.',
@@ -249,7 +267,7 @@ function privacyPage({ shopName, email, operator, siteUrl = '', phone = '' }) {
       '3.5. Мы не просим и не обрабатываем специальные категории персональных данных (о здоровье, убеждениях и т. п.) и данные банковских карт: ввод карты происходит на защищённой странице банка.',
     ]],
     ['4. Цели и основания обработки', [
-      '4.1. Цели: приём, подтверждение, оплата и доставка заказа; связь с вами по заказу; подтверждение вашей личности при входе в личный кабинет (коды в Telegram и SMS, восстановление пароля); ведение программы лояльности и расчёт скидки; уведомления о статусе заказа; ответы на обращения; улучшение работы Сайта; исполнение требований закона.',
+      '4.1. Цели: приём, подтверждение, оплата и доставка заказа; связь с вами по заказу; подтверждение вашей личности при входе в личный кабинет (коды по почте, в Telegram и SMS, восстановление пароля); ведение программы лояльности и расчёт скидки; уведомления о статусе заказа; ответы на обращения; улучшение работы Сайта; исполнение требований закона.',
       '4.2. Правовые основания: ваше согласие (его вы даёте, отмечая соответствующую галочку), договор розничной купли-продажи, заключаемый при оформлении заказа, и требования законодательства РФ.',
       '4.3. Сообщения о статусе заказа в Telegram приходят только тем, кто сам привязал Telegram в личном кабинете; отключить их можно командой /stop в боте или в кабинете.',
     ]],
@@ -262,7 +280,7 @@ function privacyPage({ shopName, email, operator, siteUrl = '', phone = '' }) {
     ['6. Кому мы передаём данные', [
       '6.1. Только тем, без кого невозможно выполнить заказ или вход: службам доставки и курьерам (СДЭК, Boxberry, Почта России и др.) - имя, телефон, адрес; платёжным сервисам и банкам - для приёма оплаты; сервису отправки SMS и почтовому сервису - номер телефона или адрес почты и текст кода; Telegram - при входе через бота и отправке уведомлений.',
       '6.2. Если вы заказываете товар партнёра-поставщика, ему передаются данные, нужные для выполнения заказа.',
-      '6.3. Telegram - иностранный сервис: при его использовании данные обрабатываются по правилам Telegram. Если вы не хотите этого, входите по SMS или по почте и паролю.',
+      '6.3. Telegram - иностранный сервис: при его использовании данные обрабатываются по правилам Telegram. Если вы не хотите этого, входите по SMS или электронной почте.',
       '6.4. По запросу уполномоченных государственных органов данные передаются в порядке, предусмотренном законом.',
     ]],
     ['7. Права пользователя', [
@@ -288,4 +306,4 @@ function privacyPage({ shopName, email, operator, siteUrl = '', phone = '' }) {
   </section>`;
 }
 
-module.exports = { telegramView, loginView, smsPane, tgPane, pwPane, forgotView, resetView, messageView, welcomeView, profileView, passwordView, accountHome, privacyPage, maskPhone, consentCheck, TAB_TITLES };
+module.exports = { telegramView, loginView, emailPane, smsPane, tgPane, pwPane, forgotView, resetView, messageView, welcomeView, profileView, passwordView, accountHome, privacyPage, maskPhone, consentCheck, TAB_TITLES };

@@ -5,6 +5,10 @@
 .authbox > .muted { margin-bottom: 20px; }
 .authtabs { display: flex; gap: 6px; padding: 4px; margin-bottom: 20px; background: var(--bg); border-radius: 999px; }
 .authtabs a { flex: 1; text-align: center; padding: 9px 8px; white-space: nowrap; border-radius: 999px; font-weight: 600; font-size: 14px; color: var(--ink-2); transition: background .15s, color .15s; }
+@media (max-width: 480px) {
+  .authtabs { flex-wrap: wrap; border-radius: 18px; }
+  .authtabs a { flex-basis: 40%; }
+}
 .authtabs a.is-active { background: var(--ink); color: #fff; }
 .authform { display: grid; gap: 14px; }
 .authform .field { display: grid; gap: 6px; font-size: 14px; font-weight: 600; }

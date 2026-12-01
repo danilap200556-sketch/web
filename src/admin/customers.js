@@ -90,7 +90,7 @@ module.exports = function mount({ db, auth, render, fmt, chip, router, settings,
         ${rows.rows.length ? html`<div class="tablewrap"><table class="table table--rows"><thead><tr><th>Клиент</th><th>Контакты</th><th>Сегмент</th><th>Уровень</th><th class="num">Заказов</th><th class="num">Сумма</th><th class="num">Средний чек</th><th>Последний заказ</th></tr></thead><tbody>
           ${rows.rows.map((c) => { const sg = segmentOf(c.orders, Number(c.spent)); return html`<tr class="clickrow" data-href="/admin/customers/${c.id}">
             <td><a href="/admin/customers/${c.id}"><b>${c.name || 'Без имени'}</b></a></td>
-            <td>${formatPhone(c.phone)}${c.email ? html`<br><small class="muted">${c.email}</small>` : ''}</td>
+            <td>${formatPhone(c.phone) || c.email}${c.phone && c.email ? html`<br><small class="muted">${c.email}</small>` : ''}</td>
             <td>${segChip(sg)}</td><td>${rules.enabled ? html`${tierFor(rules, Number(c.loy_spent)).tier.name} <small class="muted">${effectivePct(rules, Number(c.loy_spent), c.personal_discount)}%</small>` : '-'}</td><td class="num">${c.orders}</td><td class="num"><b>${rub(c.spent)}</b></td>
             <td class="num">${c.orders ? rub(Number(c.spent) / c.orders) : '-'}</td><td>${c.last_order ? fmt.date(c.last_order) : '-'}</td></tr>`; })}</tbody></table></div>
           ${pager('/admin/customers?' + keep({ page: '' }), page, pages)}` : html`<p class="empty-note">Клиентов по этим условиям нет.</p>`}
@@ -129,12 +129,12 @@ module.exports = function mount({ db, auth, render, fmt, chip, router, settings,
             ${orders.rows.map((o) => html`<tr class="clickrow" data-href="/admin/orders/${o.id}"><td><a href="/admin/orders/${o.id}"><b>${o.number}</b></a></td><td>${fmt.dateTime(o.created_at)}</td><td class="cell-clip"><span>${o.items}</span></td><td>${o.delivery_title}</td><td class="num"><b>${rub(o.total)}</b></td><td>${chip(o.status)}</td></tr>`)}</tbody></table></div>` : html`<p class="empty-note">Заказов нет.</p>`}</section></div>
         <aside class="order__side">
           <section class="card card--pad"><h2>${c.name || 'Без имени'}</h2><p>${segChip(sg)}</p>
-            <p><a href="tel:+${c.phone}">${formatPhone(c.phone)}</a></p>${c.email ? html`<p><a href="mailto:${c.email}">${c.email}</a></p>` : ''}
+            ${c.phone ? html`<p><a href="tel:+${c.phone}">${formatPhone(c.phone)}</a></p>` : ''}${c.email ? html`<p><a href="mailto:${c.email}">${c.email}</a></p>` : ''}
             ${cities.rows.length ? html`<p class="muted">Города доставки: ${cities.rows.map((x) => x.city).join(', ')}</p>` : ''}</section>
           <section class="card card--pad"><h2>Лояльность</h2>
             <p>Карта <b>${ls.cardNo}</b> · уровень <b>${ls.tier.name}</b>, скидка <b>${ls.pct}%</b></p>
             <p class="muted">Накоплено ${rub(ls.spent)} по полученным заказам. ${ls.next ? `До «${ls.next.name}» ещё ${rub(ls.toNext)}.` : 'Высший уровень.'}</p>
-            <p class="muted">Телефон ${c.phone_verified_at ? 'подтверждён' : 'не подтверждён'} · Telegram: ${c.telegram_id ? 'привязан' : 'не привязан'}${c.telegram_id && !c.tg_notify ? ' (уведомления выключены)' : ''}</p>
+            <p class="muted">Телефон ${!c.phone ? 'не указан' : c.phone_verified_at ? 'подтверждён' : 'не подтверждён'} · Telegram: ${c.telegram_id ? 'привязан' : 'не привязан'}${c.telegram_id && !c.tg_notify ? ' (уведомления выключены)' : ''}</p>
             ${can(req.admin.user.role, 'loyalty') ? html`<form method="post" action="/admin/customers/${c.id}/discount">${req.adminCsrf}
               <label class="field">Личная скидка, % <span class="muted">(0 - нет; действует вместо уровня, если больше)</span><input name="percent" value="${Number(c.personal_discount) || ''}" inputmode="decimal" maxlength="6" placeholder="0"></label>
               <button class="btn btn--block" type="submit">Сохранить скидку</button></form>` : (Number(c.personal_discount) ? html`<p>Личная скидка: <b>${Number(c.personal_discount)}%</b></p>` : '')}</section>
@@ -144,7 +144,7 @@ module.exports = function mount({ db, auth, render, fmt, chip, router, settings,
               <button class="btn btn--block" type="submit">Сохранить</button></form></section>
         </aside>
       </div>`;
-      await render(req, res, 'customers', { title: c.name || formatPhone(c.phone), body, wide: true, actions: html`<a class="btn btn--ghost btn--sm" href="/admin/customers">${icon('chevron-left')} К списку</a>` });
+      await render(req, res, 'customers', { title: c.name || formatPhone(c.phone) || c.email, body, wide: true, actions: html`<a class="btn btn--ghost btn--sm" href="/admin/customers">${icon('chevron-left')} К списку</a>` });
     } catch (e) { next(e); }
   });
 

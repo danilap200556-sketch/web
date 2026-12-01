@@ -282,12 +282,12 @@ module.exports = function mount({ db, auth, render, fmt, router, settings, deliv
     const name = bot.enabled() ? bot.knownName() : '';   // страница настроек не ходит в Telegram: имя видно, когда оно уже известно
     const sent = (await db.query("SELECT COUNT(*)::int AS n FROM webshop.auth_codes WHERE channel = 'sms' AND created_at > NOW() - INTERVAL '1 day'")).rows[0].n;
     return html`<section class="card card--pad"><h2>Вход покупателей</h2>
-      <p class="muted">Покупатель входит в личный кабинет по коду из Telegram или SMS либо по почте и паролю. Способы без настройки скрыты, остальные работают.</p>
+      <p class="muted">Покупатель входит в личный кабинет по коду из письма, Telegram или SMS. Также можно задать пароль в кабинете. Способы без настройки скрыты, остальные работают.</p>
       <p><b>Telegram-бот:</b> ${chip(bot.enabled(), name ? `подключён, @${name}` : 'подключён', 'не настроен')}
         ${bot.enabled() ? '' : html`<span class="muted">Задайте <code>TELEGRAM_BOT_TOKEN</code> в <code>.env</code> (бот у @BotFather).</span>`}</p>
       <p><b>SMS:</b> ${chip(sms.enabled(), `SMS подключены (${cfg.sms.provider}), за сутки отправлено ${sent} из ${cfg.sms.dailyCap}`, 'SMS не настроены')}
         ${sms.enabled() ? '' : html`<span class="muted">Задайте <code>SMS_PROVIDER=smsru</code> и <code>SMS_API_KEY</code> в <code>.env</code>.</span>`}</p>
-      <p><b>Почта:</b> ${chip(mail.enabled(), 'Почта подключена: сброс пароля и подтверждение адреса письмом', 'Почта не настроена')}
+      <p><b>Почта:</b> ${chip(mail.enabled(), 'Почта подключена: коды входа, сброс пароля и подтверждение адреса', 'Почта не настроена')}
         ${mail.enabled() ? '' : html`<span class="muted">Задайте <code>SMTP_HOST</code>, <code>SMTP_USER</code>, <code>SMTP_PASS</code>, <code>SMTP_FROM</code> в <code>.env</code>. Пока почты нет, пароль восстанавливается кодом из Telegram или SMS.</span>`}</p>
       ${sms.enabled() ? html`<form method="post" action="/admin/settings/test-sms" class="inline">${req.adminCsrf}
         <label class="field"><span class="sr">Телефон для проверки</span><input name="phone" type="tel" inputmode="tel" placeholder="+7 900 123-45-67" required></label>

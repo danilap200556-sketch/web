@@ -220,6 +220,7 @@ module.exports = function mount(app, services) {
   require('./pages')(ctx);
   require('./electronics')(ctx);
   require('./own')(ctx);
+  require('./products')(ctx);
   require('./manage')(ctx);
 
   app.use('/admin', router);

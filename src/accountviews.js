@@ -21,10 +21,11 @@ const boxPage = ({ title, intro = '', error = '', notice = '', body = '', eyebro
   </div>
 </section>`;
 
-function pwPane({ next, login = '' }) {
+// phone: показывать «Телефон или почта», когда включён вход по SMS или Telegram. Пароль по телефону принимается в любом случае.
+function pwPane({ next, login = '', phone = false }) {
   return html`<form class="authform" method="post" action="/login/password">
     <input type="hidden" name="next" value="${next}">
-    <label class="field">Телефон или почта<input name="login" value="${login}" autocomplete="username" required maxlength="120"></label>
+    <label class="field">${phone ? 'Телефон или почта' : 'Электронная почта'}<input name="login" value="${login}" autocomplete="username" required maxlength="120"></label>
     <label class="field">Пароль<input name="password" type="password" autocomplete="current-password" required maxlength="200"></label>
     <button class="btn btn--lg btn--block" type="submit">Войти ${icon('arrow-right')}</button>
     <p class="authnote"><a class="link" href="/login/forgot${next ? `?next=${encodeURIComponent(next)}` : ''}">Забыли пароль?</a></p>
@@ -41,7 +42,7 @@ function forgotView({ channels, error = '', sent = false }) {
       ${channels.tg ? html`<a class="btn btn--lg btn--block" href="/login?tab=tg${to}">Код в Telegram ${icon('arrow-right')}</a>` : ''}
       ${channels.sms ? html`<a class="btn btn--lg btn--block" href="/login?tab=sms${to}">Код по SMS ${icon('arrow-right')}</a>` : ''}
       ${channels.mail ? html`<form class="authform" method="post" action="/login/forgot/mail">
-        <label class="field">Телефон или почта аккаунта<input name="login" autocomplete="username" required maxlength="120"></label>
+        <label class="field">${channels.tg || channels.sms ? 'Телефон или почта аккаунта' : 'Почта аккаунта'}<input name="login" autocomplete="username" required maxlength="120"></label>
         <button class="btn btn--lg btn--block btn--ghost" type="submit">Прислать ссылку на почту</button>
         <p class="authnote muted">Ссылка придёт, только если почта в аккаунте подтверждена.</p>
       </form>` : ''}

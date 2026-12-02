@@ -1,5 +1,5 @@
 'use strict';
-// Личный кабинет покупателя: вход (SMS, Telegram, почта и пароль), выход, кабинет.
+// Личный кабинет покупателя: вход (код на почту, почта и пароль; SMS и Telegram по LOGIN_SMS / LOGIN_TELEGRAM), выход, кабинет.
 // Состояние входа лежит в req.customer (его выставляет app.js по cookie сессии).
 const { isEmail, normalizePhone, dateFmt } = require('../util');
 const { hashPassword, verifyPassword } = require('../security');
@@ -15,8 +15,11 @@ module.exports = function mount(app, services, shopCtx, send) {
   const { cfg, db, pages, accounts, sessions, codes, sms, mail, bot } = services;
   const { cookieOpts } = app.locals.cookies;
 
-  const loginOn = () => mail.enabled() || sms.enabled() || bot.enabled();
-  const tabs = () => [mail.enabled() && 'email', bot.enabled() && 'tg', sms.enabled() && 'sms', 'pw'].filter(Boolean);
+  // Вход по SMS и через Telegram включается отдельно (LOGIN_SMS, LOGIN_TELEGRAM), даже если сами каналы настроены
+  const smsLogin = () => cfg.customer.loginSms && sms.enabled();
+  const tgLogin = () => cfg.customer.loginTelegram && bot.enabled();
+  const loginOn = () => mail.enabled() || smsLogin() || tgLogin();
+  const tabs = () => [mail.enabled() && 'email', tgLogin() && 'tg', smsLogin() && 'sms', 'pw'].filter(Boolean);
   const tgLimiter = new sec.RateLimiter(20, 10 * 60_000);   // ссылки входа на один адрес: не засорять таблицу
   const loginLimiter = new sec.RateLimiter(5, 15 * 60_000); // неудачные пароли: пять за 15 минут на адресат и на пару «адрес + IP»
   const forgotLimiter = new sec.RateLimiter(5, 15 * 60_000);
@@ -40,7 +43,7 @@ module.exports = function mount(app, services, shopCtx, send) {
       email: views.emailPane({ step, email, next }),
       sms: views.smsPane({ step, phone, next }),
       tg: views.tgPane({ ...tg, next }),
-      pw: views.pwPane({ next, login }),
+      pw: views.pwPane({ next, login, phone: smsLogin() || tgLogin() }),
     } }));
   }
 
@@ -110,7 +113,7 @@ module.exports = function mount(app, services, shopCtx, send) {
   // ---------- SMS ----------
   app.post('/login/sms/send', shopCtx, async (req, res, next) => {
     try {
-      if (!sms.enabled()) return notFound(res);
+      if (!smsLogin()) return notFound(res);
       const nx = safeNext(req.body.next);
       const phone = normalizePhone(req.body.phone);
       const show = (status, error, step = 'phone') => loginPage(req, res, status, { tab: 'sms', step, phone, next: nx, error });
@@ -138,7 +141,7 @@ module.exports = function mount(app, services, shopCtx, send) {
 
   app.post('/login/sms/verify', shopCtx, async (req, res, next) => {
     try {
-      if (!sms.enabled()) return notFound(res);
+      if (!smsLogin()) return notFound(res);
       const nx = safeNext(req.body.next);
       const phone = normalizePhone(req.body.phone);
       const ok = phone && await codes.verify({ purpose: 'login-sms', target: phone, code: String(req.body.code || '').replace(/\s+/g, '') });
@@ -151,7 +154,7 @@ module.exports = function mount(app, services, shopCtx, send) {
   // ---------- Telegram ----------
   app.post('/login/telegram/start', shopCtx, async (req, res, next) => {
     try {
-      if (!bot.enabled()) return notFound(res);
+      if (!tgLogin()) return notFound(res);
       const nx = safeNext(req.body.next);
       if (req.body.consent !== 'on' && req.body.consent !== '1') return loginPage(req, res, 422, { tab: 'tg', next: nx, error: 'Нужно согласие на обработку персональных данных' });
       const key = req.ip || 'x';
@@ -168,7 +171,7 @@ module.exports = function mount(app, services, shopCtx, send) {
 
   app.post('/login/telegram/verify', shopCtx, async (req, res, next) => {
     try {
-      if (!bot.enabled()) return notFound(res);
+      if (!tgLogin()) return notFound(res);
       const nx = safeNext(req.body.next);
       const tok = String(req.body.token || '').slice(0, 80);
       const wait = async (status, error) => loginPage(req, res, status, { tab: 'tg', next: nx, error, tg: { step: 'wait', token: tok, url: await bot.linkUrl(tok, 'login').catch(() => '#') } });
@@ -223,14 +226,14 @@ module.exports = function mount(app, services, shopCtx, send) {
   app.get('/login/forgot', shopCtx, (req, res) => {
     if (!loginOn()) return notFound(res);
     if (req.customer) return res.redirect('/account/password');
-    page(req, res, 200, 'Забыли пароль', views.forgotView({ channels: { tg: bot.enabled(), sms: sms.enabled(), mail: mail.enabled() } }));
+    page(req, res, 200, 'Забыли пароль', views.forgotView({ channels: { tg: tgLogin(), sms: smsLogin(), mail: mail.enabled() } }));
   });
 
   app.post('/login/forgot/mail', shopCtx, async (req, res, next) => {
     try {
       if (!loginOn() || !mail.enabled()) return notFound(res);
       const key = req.ip || 'x';
-      const channels = { tg: bot.enabled(), sms: sms.enabled(), mail: true };
+      const channels = { tg: tgLogin(), sms: smsLogin(), mail: true };
       if (forgotLimiter.blocked(key)) return page(req, res, 429, 'Забыли пароль', views.forgotView({ channels, error: 'Слишком часто. Попробуйте через несколько минут.' }));
       forgotLimiter.fail(key);
       const customer = await accounts.byLogin(String(req.body.login || '').slice(0, 120));

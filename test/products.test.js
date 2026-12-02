@@ -226,7 +226,7 @@ test.describe('«Все товары» в админке', () => {
     // Та же выгрузка ещё раз: ничего не меняется, фото не скачиваются заново
     const n = fetched.length;
     const again = await raw(owner, '/admin/products/import', writeXlsx(await exportRows()));
-    assert.match(again.json.report, /Цены изменены: 0\. Новых товаров: 0\. Фото обновлены у товаров: 0/);
+    assert.match(again.json.report, /Цены изменены: 0\. Остатки изменены: 0\. Новых товаров: 0\. Фото обновлены у товаров: 0/);
     assert.equal(fetched.length, n);
     assert.equal((await model(`own:${p.id}`)).photos.join(), m.photos.join(), 'фото своего товара те же строки');
 
@@ -245,6 +245,76 @@ test.describe('«Все товары» в админке', () => {
     await raw(owner, '/admin/products/import', writeXlsx([t2[0], row]));
     assert.deepEqual((await model(`own:${p.id}`)).photos, [m2.photos[1], m2.photos[0]], 'те же строки фото, только порядок');
     assert.equal(fetched.length, n2);
+  });
+
+  test('фильтры: остаток, цена, бренд, скидка, фото, сортировка', async () => {
+    const names = async (q) => {
+      const page = (await owner.c.get(`/admin/products?${q}`)).text;
+      const titles = [...page.matchAll(/<b><a href="\/admin\/products\/item\?key=[^"]+">([^<]+)<\/a><\/b>/g)].map((x) => x[1]).join('|');
+      return ['Speedcat', 'Stone Island', 'iPhone 17', 'AirPods 4', 'New Era'].filter((n) => titles.includes(n));
+    };
+    assert.deepEqual(await names('stock=2-5'), ['Speedcat', 'Stone Island', 'iPhone 17', 'AirPods 4', 'New Era']);
+    assert.deepEqual(await names('qmin=5&qmax=5'), ['iPhone 17', 'AirPods 4', 'New Era']);
+    assert.deepEqual(await names('stock=0'), []);
+    assert.deepEqual(await names('pmin=10000&pmax=30000'), ['Stone Island', 'AirPods 4']);
+    assert.deepEqual(await names('brand=apple'), ['iPhone 17', 'AirPods 4']);
+    assert.deepEqual(await names('photo=site'), [], 'своих фото пока нет ни у кого (сброшены выше)');
+    assert.ok((await names('photo=source')).includes('Speedcat'), 'фото склада');
+    assert.ok(!(await names('photo=source')).includes('New Era'), 'у своего товара фото не «склада»');
+    assert.match((await owner.c.get('/admin/products?stock=1')).text, /Ещё фильтры \(заданы\)/);
+    const sorted = (await owner.c.get('/admin/products?kind=ext&sort=-price')).text;
+    assert.ok(sorted.indexOf('iPhone 17') < sorted.indexOf('AirPods 4'), 'дороже - выше');
+    const cheap = (await owner.c.get('/admin/products?kind=ext&sort=price')).text;
+    assert.ok(cheap.indexOf('AirPods 4') < cheap.indexOf('iPhone 17'));
+    const t = await exportRows('?brand=apple');
+    assert.equal(t.length, 3, 'выгрузка по тем же фильтрам');
+  });
+
+  test('выгрузка частями: только цены, только остатки, только фото, свой набор', async () => {
+    assert.deepEqual((await exportRows('?part=prices'))[0], ['Код', 'Название', 'Цена', 'Цена со скидкой', 'Скидка с', 'Скидка по', 'Цена на сайте']);
+    assert.deepEqual((await exportRows('?part=stock'))[0], ['Код', 'Название', 'Остаток', 'Размеры']);
+    assert.deepEqual((await exportRows('?part=photos'))[0], ['Код', 'Название', 'Фото', 'Имя в архиве фото']);
+    assert.deepEqual((await exportRows('?part=stock&part=info'))[0], ['Код', 'Тип', 'Раздел', 'Бренд', 'Название', 'Артикул', 'Остаток', 'Размеры', 'На сайте']);
+    const x = await download(owner, '/admin/products.xlsx?part=prices');
+    assert.equal(x.status, 200);
+    const page = (await owner.c.get('/admin/products')).text;
+    assert.match(page, /Excel: только цены/);
+    assert.match(page, /Excel: только остатки/);
+  });
+
+  test('загрузка частями: остатки своих товаров; галочки отключают цены и фото; остаток склада не меняется', async () => {
+    const own = (await rows("SELECT id FROM webshop.own_products WHERE article = 'NE-940'"))[0].id;
+    const key = `own:${own}`;
+    const priceBefore = Number((await rows('SELECT price FROM webshop.own_products WHERE id = $1', [own]))[0].price);
+    const file = writeXlsx([['Код', 'Цена', 'Размеры', 'Фото'], [key, '1', 'S:0; M:5; L:1', 'https://img.test/good-red.jpg'], [whKey, '', '42:100', '']]);
+    const n = fetched.length;
+    let r = await raw(owner, '/admin/products/import?prices=0&stock=1&photos=0&create=0', file);
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.match(r.json.report, /Остатки изменены: 1\./);
+    assert.doesNotMatch(r.json.report, /Цены изменены/);
+    assert.match(r.json.report, /Остаток не меняется у 1 товаров склада/);
+    assert.match(r.json.report, /галочки сняты\): цены, фото/);
+    assert.equal(fetched.length, n, 'фото не скачивались');
+    assert.equal(Number((await rows('SELECT price FROM webshop.own_products WHERE id = $1', [own]))[0].price), priceBefore, 'цена не тронута');
+    assert.deepEqual((await rows('SELECT size, received FROM webshop.own_sizes WHERE product_id = $1 ORDER BY sort', [own])).map((x) => [x.size, x.received]), [['S', 0], ['M', 5], ['L', 1]]);
+    const m = await model(key);
+    assert.deepEqual(m.sizes.map((x) => [x.label, x.qty]), [['S', 0], ['M', 5], ['L', 1]]);
+
+    // Остаток товара без размеров - колонкой «Остаток»; размер без числа - ошибка
+    const single = (await rows("INSERT INTO webshop.own_products (name, dept, price) VALUES ('Сумка Coach Tabby', 'accessories', 30000) RETURNING id"))[0].id;
+    await shop.db.query("INSERT INTO webshop.own_sizes (product_id, size, received) VALUES ($1, '', 2)", [single]);
+    r = await raw(owner, '/admin/products/import?stock=1', writeXlsx([['Код', 'Остаток', 'Размеры'], [`own:${single}`, '7', ''], [key, '', 'S']]));
+    assert.match(r.json.report, /Остатки изменены: 1\./);
+    assert.match(r.json.report, /не указан остаток/);
+    assert.equal((await rows('SELECT received FROM webshop.own_sizes WHERE product_id = $1', [single]))[0].received, 7);
+
+    r = await raw(owner, '/admin/products/import?prices=0&stock=0&photos=0&create=0', file);
+    assert.equal(r.status, 400);
+    r = await raw(owner, '/admin/products/import?prices=1&stock=0&photos=0&create=0', writeXlsx([['Код', 'Размеры'], [key, 'S:3']]));
+    assert.equal(r.status, 400, 'отмечены цены, а колонки цены нет');
+    r = await raw(owner, '/admin/products/import?create=0', writeXlsx([['Код', 'Название', 'Раздел', 'Цена'], ['', 'Новая кепка', 'Аксессуары', '100']]));
+    assert.match(r.json.report, /Строки без кода пропущены \(1\)/);
+    assert.equal((await rows("SELECT COUNT(*)::int AS n FROM webshop.own_products WHERE name = 'Новая кепка'"))[0].n, 0);
   });
 
   test('загрузка таблицы: CSV, старый .xls, нет нужных колонок, редактору нельзя менять цены склада', async () => {

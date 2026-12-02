@@ -45,6 +45,8 @@ function defaults(cfg) {
         corr: '30101810145250000974',
       },
     },
+    // Автовыкладка товаров в Telegram-канал (раздел админки «Автовыкладка», src/autopost.js)
+    autopost: { enabled: false, channel: '', perDay: 5, from: '10:00', to: '21:00', depts: [], repeatDays: 30, newDays: 14, button: 'Купить на сайте' },
   };
 }
 

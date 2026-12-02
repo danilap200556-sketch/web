@@ -16,7 +16,7 @@ async function main() {
     console.log(`Магазин запущен: http://${cfg.host}:${cfg.port} (БД ${cfg.db.host}:${cfg.db.port}/${cfg.db.database}, TLS: ${cfg.db.ssl})`);
     if (!cfg.secureCookies) console.warn('[!] COOKIE_SECURE выключен: без HTTPS пароли передаются открытым текстом.');
   });
-  server.requestTimeout = 30_000;
+  server.requestTimeout = 15 * 60_000;   // загрузка большого файла (архив фото, видео главной) на медленном интернете; заголовки - не дольше 15 с
   server.headersTimeout = 15_000;
 
   for (const sig of ['SIGTERM', 'SIGINT']) {

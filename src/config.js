@@ -122,6 +122,9 @@ function load(env = process.env) {
       telegramToken: (env.TELEGRAM_BOT_TOKEN || '').trim(),
       telegramChatIds: (env.TELEGRAM_CHAT_ID || '').split(/[\s,;]+/).filter(Boolean),
       telegramApi: (env.TELEGRAM_API_URL || 'https://api.telegram.org').replace(/\/+$/, ''),
+      // Автовыкладка в канал: свой бот (например, прежний бот автопостинга). Пусто - публикует бот сайта (TELEGRAM_BOT_TOKEN).
+      // Этот токен сайт не опрашивает (только публикует), поэтому его можно взять у бота, который работает где-то ещё.
+      autopostToken: (env.AUTOPOST_BOT_TOKEN || '').trim(),
     },
     db: {
       host: env.DB_HOST || 'localhost',

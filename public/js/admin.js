@@ -81,22 +81,24 @@
     const bar = $('[data-hero-progress]', form);
     const msg = $('[data-hero-msg]', form);
     const btn = $('button[type=submit]', form);
-    const photos = form.action.indexOf('/own/') >= 0;
-    const MAX = photos ? 12 * 1024 * 1024 : 64 * 1024 * 1024;
+    const photos = form.action.indexOf('/own/') >= 0 || form.action.indexOf('/products/item/') >= 0;
+    const MAX = Number(form.dataset.max) || (photos ? 12 * 1024 * 1024 : 64 * 1024 * 1024);
     const fail = (text) => { bar.hidden = true; btn.disabled = false; msg.textContent = text; };
     form.addEventListener('submit', (e) => {
       e.preventDefault();
       const files = Array.from(file.files || []);
       if (!files.length) return;
       const big = files.find((f) => f.size > MAX);
-      if (big) { msg.textContent = photos ? 'Файл «' + big.name + '» больше 12 МБ: уменьшите фото' : 'Файл больше 64 МБ: сожмите видео (1080p, 10-20 секунд)'; return; }
+      if (big) { msg.textContent = form.dataset.max ? 'Файл «' + big.name + '» больше ' + Math.round(MAX / 1048576) + ' МБ' : photos ? 'Файл «' + big.name + '» больше 12 МБ: уменьшите фото' : 'Файл больше 64 МБ: сожмите видео (1080p, 10-20 секунд)'; return; }
       // галочки-параметры загрузки (например, «одноцветный логотип») уходят в адресе: тело запроса - сам файл
       const flags = $$('input[data-upload-flag]', form).map((c) => encodeURIComponent(c.name) + '=' + (c.checked ? 1 : 0));
       bar.hidden = false; bar.value = 0; btn.disabled = true;
       const send = (i) => {
         const f = files[i];
         const xhr = new XMLHttpRequest();
-        xhr.open('POST', form.action + (flags.length ? '?' + flags.join('&') : ''));
+        // seq - номер файла в пачке: сервер понимает, что «заменить все фото» относится только к первому файлу
+        const q = flags.concat(files.length > 1 || flags.length ? ['seq=' + i] : []);
+        xhr.open('POST', form.action + (q.length ? (form.action.indexOf('?') >= 0 ? '&' : '?') + q.join('&') : ''));
         xhr.setRequestHeader('Content-Type', f.type || 'application/octet-stream');
         xhr.setRequestHeader('X-CSRF-Token', form.dataset.csrf);
         xhr.setRequestHeader('Accept', 'application/json');
@@ -104,11 +106,14 @@
         xhr.addEventListener('load', () => {
           let r = null;
           try { r = JSON.parse(xhr.responseText); } catch (err) { r = null; }
+          // Загрузка таблицы или архива: сервер возвращает отчёт - показываем его, страницу не перезагружаем (отчёт бы пропал)
+          if (xhr.status === 200 && r && r.ok && r.report) { bar.hidden = true; btn.disabled = false; file.value = ''; msg.textContent = r.report + '\n\nОбновите страницу, чтобы увидеть изменения.'; return; }
           if (xhr.status === 200 && r && r.ok) { if (i + 1 < files.length) send(i + 1); else location.reload(); return; }
           fail(((r && r.error) || (xhr.status === 413 ? 'Файл слишком большой' : 'Не удалось загрузить файл. Обновите страницу и попробуйте ещё раз')) + (files.length > 1 ? ' (файл ' + (i + 1) + ' из ' + files.length + ')' : ''));
         });
         xhr.addEventListener('error', () => fail('Нет связи с сервером'));
         msg.textContent = 'Загружаем ' + (files.length > 1 ? (i + 1) + ' из ' + files.length + ': ' : '') + (f.size / 1048576).toFixed(1).replace('.', ',') + ' МБ...';
+        if (form.dataset.max) xhr.upload.addEventListener('load', () => { msg.textContent = 'Файл загружен, обрабатываем: фото по ссылкам скачиваются, это может занять несколько минут...'; });
         xhr.send(f);
       };
       send(0);

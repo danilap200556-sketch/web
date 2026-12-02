@@ -343,6 +343,16 @@ const SCHEMA = [
   `CREATE UNIQUE INDEX IF NOT EXISTS customers_primary_email_uq ON webshop.customers (lower(email))
      WHERE (phone IS NULL OR password_hash IS NOT NULL) AND email <> ''`,
   `DROP INDEX IF EXISTS webshop.customers_email_login_uq`,
+  // Свои фото моделей склада и товаров партнёров (раздел «Все товары»): если у модели они есть, сайт показывает их вместо фото источника.
+  // Номер фото на сайте = SITE_PHOTO_BASE + id строки (src/ext.js). Таблицы склада сайт не меняет.
+  `CREATE TABLE IF NOT EXISTS webshop.model_photos (
+     id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     model_key TEXT NOT NULL,
+     position INTEGER NOT NULL DEFAULT 0,
+     data BYTEA NOT NULL,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS model_photos_key_idx ON webshop.model_photos (model_key, position, id)`,
 ];
 
 module.exports = { SCHEMA };

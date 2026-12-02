@@ -9,7 +9,7 @@
 const crypto = require('node:crypto');
 const sharp = require('sharp');
 const { studio } = require('./photofix');
-const { OWN_BASE } = require('./ext');
+const { OWN_BASE, SITE_PHOTO_BASE } = require('./ext');
 
 // Версия вида фото: входит в ключи кэша и в адрес картинки (?v=), чтобы браузеры не держали старое фото после смены обработки
 const LOOK = 2;
@@ -79,6 +79,11 @@ function createMedia(db, { partner, studio: useStudio = true, disk = null } = {}
 
   async function load(id) {
     // Фото своих товаров лежат в базе сайта (webshop.own_photos), номер = OWN_BASE + id строки; фото склада - в product_photos
+    // Свои фото моделей склада и партнёров (раздел «Все товары») - webshop.model_photos, номер = SITE_PHOTO_BASE + id строки
+    if (id >= SITE_PHOTO_BASE) {
+      const mp = await db.query('SELECT data FROM webshop.model_photos WHERE id = $1', [id - SITE_PHOTO_BASE]);
+      return mp.rows[0] ? mp.rows[0].data : null;
+    }
     if (id >= OWN_BASE) {
       const own = await db.query('SELECT data FROM webshop.own_photos WHERE id = $1', [id - OWN_BASE]);
       return own.rows[0] ? own.rows[0].data : null;
@@ -199,7 +204,17 @@ function createMedia(db, { partner, studio: useStudio = true, disk = null } = {}
     });
   }
 
-  return { mount, isClean, analyse, dropMemory: () => { cache.map.clear(); cache.size = 0; infoCache.clear(); } };
+  // Исходный снимок по номеру фото (любого вида): для выгрузки фото архивом и для переноса в свои фото модели. null - нет такого.
+  async function original(id) {
+    if (id < 0) {
+      const n = -id;
+      const src = partner ? await partner.fetchImage(Math.floor(n / 10), n % 10) : null;
+      return src ? src.buf : null;
+    }
+    return load(id);
+  }
+
+  return { mount, isClean, analyse, original, dropMemory: () => { cache.map.clear(); cache.size = 0; infoCache.clear(); } };
 }
 
 module.exports = { createMedia, analyse, LOOK };

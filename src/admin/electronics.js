@@ -264,3 +264,5 @@ module.exports = function mount({ db, auth, render, fmt, router, settings, partn
     } catch (e) { next(e); }
   });
 };
+
+module.exports.parseTable = parseTable;

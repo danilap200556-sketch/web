@@ -317,7 +317,7 @@ a.stat:hover { border-color: var(--line-strong); color: inherit; }
 .mform__head .mform__last + .check { margin-left: 0; }
 .mform__grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; align-items: start; }
 .mform__grid--create { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.mform__foot { display: flex; justify-content: flex-end; grid-column: 1 / -1; }
+.mform__foot { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 12px; grid-column: 1 / -1; }
 
 /* ---------- Вход ---------- */
 .login { display: grid; place-items: center; min-height: 100vh; padding: 20px; background: radial-gradient(70% 60% at 20% 0%, color-mix(in srgb, var(--accent) 14%, transparent), transparent), var(--bg); }
@@ -368,6 +368,10 @@ a.stat:hover { border-color: var(--line-strong); color: inherit; }
 .heromedia__form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
 .heromedia__form .field { flex: 1 1 280px; }
 .heromedia__progress { width: 100%; height: 8px; }
+.heromedia__msg--report { white-space: pre-line; flex-basis: 100%; }
+.importbox { display: grid; gap: 10px; padding-top: 16px; margin-top: 16px; border-top: 1px solid var(--line); }
+.importbox h3 { margin: 0; font-size: 15px; }
+.importbox p, .importbox ul { margin: 0; }
 .heromedia__progress[hidden] { display: none; }
 .heromedia__msg { flex: 1 1 100%; margin: 0; color: var(--muted, #6b6b70); }
 .heromedia__msg:empty { display: none; }

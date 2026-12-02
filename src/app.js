@@ -24,6 +24,7 @@ const { createLoyalty } = require('./loyalty');
 const { currentSeason, SEASONS } = require('./seasons');
 const { DEPARTMENTS } = require('./model');
 const { createMedia } = require('./media');
+const { fetchPhoto } = require('./photofetch');
 const { createHeroMedia } = require('./heromedia');
 const { createLogo } = require('./logo');
 const { createPages } = require('./pages');
@@ -63,7 +64,8 @@ function createApp(cfg, db, opts = {}) {
   const notifier = createNotifier({ db, cfg, bot });
   const carriers = createCarriers(cfg, { fetchImpl: opts.fetchImpl });
   const payments = createPayments({ db, cfg, settings, notifier, fetchImpl: opts.fetchImpl });
-  const services = { cfg, db, settings, catalog, delivery, carts, tracker, media, heroMedia, logo, pages, writeoff, notifier, carriers, payments, partner, accounts, sessions, codes, sms, mail, bot, loyalty };
+  const services = { cfg, db, settings, catalog, delivery, carts, tracker, media, heroMedia, logo, pages, writeoff, notifier, carriers, payments, partner, accounts, sessions, codes, sms, mail, bot, loyalty,
+    photoFetch: opts.photoFetch || fetchPhoto };   // фото по ссылкам из таблицы «Все товары» (в тестах - поддельное)
   app.locals.services = services;
 
   // --- Заголовки безопасности. Скрипты и стили - только свои файлы (без inline).

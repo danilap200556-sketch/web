@@ -3,7 +3,7 @@
 // склеиваются в модели (см. model.js) и обновляются раз в `catalogTtl` секунд или по сигналу
 // (заказ оформлен, админ скрыл модель).
 const { buildModels, DEPARTMENTS } = require('./model');
-const { buildExtModels } = require('./ext');
+const { buildExtModels, SITE_PHOTO_BASE } = require('./ext');
 const { loadOwn, buildOwnModels } = require('./own');
 const { parseSpecs, SPEC_FACETS, SPEC_PARAMS, numOf } = require('./specs');
 
@@ -174,7 +174,7 @@ class Catalog {
 
   async load() {
     const { db } = this;
-    const [prod, photos, reserved, flags, cfg, sitePrices, extRows, ownRows] = await Promise.all([
+    const [prod, photos, reserved, flags, cfg, sitePrices, extRows, ownRows, modelPhotos] = await Promise.all([
       db.query(`SELECT p.id, p.sku, p.name, p.description, p.price::float8 AS price, COALESCE(p.market_vendor, '') AS vendor,
                        COALESCE(p.market_category_name, '') AS category, p.created_at, GREATEST(COALESCE(st.q, 0), 0)::int AS qty
                   FROM products p
@@ -186,7 +186,14 @@ class Catalog {
       this.loadSitePrices(),
       this.partner ? this.partner.rows().catch((e) => { console.warn(`[partner] каталог электроники недоступен: ${e.message}`); return []; }) : [],
       loadOwn(this.db).catch((e) => { console.warn(`[own] свои товары недоступны: ${e.message}`); return []; }),
+      // Свои фото моделей склада и партнёров (раздел «Все товары»); таблицы ещё нет (старая база в тестах) - без них
+      db.query('SELECT model_key, id FROM webshop.model_photos ORDER BY model_key, position, id').then((r) => r.rows).catch(() => []),
     ]);
+    const sitePhotos = new Map();
+    for (const r of modelPhotos) {
+      if (!sitePhotos.has(r.model_key)) sitePhotos.set(r.model_key, []);
+      sitePhotos.get(r.model_key).push(SITE_PHOTO_BASE + r.id);
+    }
     const photoMap = new Map();
     for (const r of photos.rows) {
       if (!photoMap.has(r.product_id)) photoMap.set(r.product_id, []);
@@ -203,6 +210,11 @@ class Catalog {
     const models = [];
     for (const m of all) {
       const f = flagMap.get(m.key);
+      // Свои фото из «Все товары» заменяют фото склада или партнёра; фото источника остаются для админки (sourcePhotos)
+      const own = !m.own && sitePhotos.get(m.key);
+      m.sourcePhotos = m.photos;
+      m.sitePhotos = Boolean(own);
+      if (own) { m.photos = own; m.cover = own[0]; }
       m.hideReason = f && f.hidden ? 'manual' : (m.hiddenOwn ? 'own_off' : '');
       m.featured = !!(f && f.featured);
       m.badge = (f && f.badge) || '';

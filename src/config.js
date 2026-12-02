@@ -93,7 +93,13 @@ function load(env = process.env) {
       tax: (env.TBANK_TAX || 'none').trim(),
     },
     // Личный кабинет покупателей: сессии, SMS-коды входа и письма (сброс пароля, подтверждение почты).
-    customer: { sessionDays: intEnv(env.CUSTOMER_SESSION_DAYS, 30) },
+    // LOGIN_SMS=1 и LOGIN_TELEGRAM=1 включают вход по SMS и через Telegram-бота. По умолчанию выключены:
+    // остаются код на почту и вход по почте и паролю. Уведомления в Telegram от этого не зависят.
+    customer: {
+      sessionDays: intEnv(env.CUSTOMER_SESSION_DAYS, 30),
+      loginSms: /^(1|true|yes|on)$/i.test(String(env.LOGIN_SMS || '').trim()),
+      loginTelegram: /^(1|true|yes|on)$/i.test(String(env.LOGIN_TELEGRAM || '').trim()),
+    },
     sms: {
       provider: smsProvider,
       apiKey: (env.SMS_API_KEY || '').trim(),

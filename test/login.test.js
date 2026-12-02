@@ -14,6 +14,7 @@ test.before(async () => {
   tg = await fakeTelegram();
   shop = await startShop('login', {
     SMS_PROVIDER: 'smsru', SMS_API_KEY: 'k', SMS_API_URL: sms.url, TRUST_PROXY: '1', SHOP_NAME: 'SOLEHOUSE',
+    LOGIN_SMS: '1', LOGIN_TELEGRAM: '1',
     TELEGRAM_BOT_TOKEN: '123456:TEST-token-abcdefghijklmnopqrstuvwxyz0123', TELEGRAM_CHAT_ID: '1', TELEGRAM_API_URL: tg.url,
     SMTP_HOST: 'smtp.test', SMTP_USER: 'u', SMTP_PASS: 'p', SMTP_FROM: 'SOLEHOUSE <shop@test.ru>', PUBLIC_URL: 'https://shop.test',
   }, { app: { mailTransport } });
@@ -146,6 +147,34 @@ test('/privacy: политика, опубликованная в админке
     await pages.save(saved.id, { slug: 'privacy', title: 'Политика конфиденциальности', body: '', published: true, in_footer: false, sort: 90 });
     assert.equal((await client(shop.base).get('/privacy')).status, 200);
   } finally { await pages.remove(saved.id); }
+});
+
+test('по умолчанию вход только по почте: SMS и Telegram настроены, но вкладок и адресов входа нет', async () => {
+  const def = await startShop('login_default', {
+    SMS_PROVIDER: 'smsru', SMS_API_KEY: 'k', SMS_API_URL: sms.url, TRUST_PROXY: '1',
+    TELEGRAM_BOT_TOKEN: '123456:TEST-token-abcdefghijklmnopqrstuvwxyz0123', TELEGRAM_CHAT_ID: '1', TELEGRAM_API_URL: tg.url,
+    SMTP_HOST: 'smtp.test', SMTP_USER: 'u', SMTP_PASS: 'p', SMTP_FROM: 'SOLEHOUSE <shop@test.ru>',
+  }, { app: { mailTransport } });
+  try {
+    const c = client(def.base);
+    const page = (await c.get('/login')).text;
+    assert.match(page, /action="\/login\/email\/send"/);
+    assert.match(page, /href="\/login\?tab=pw"/);
+    assert.ok(!/tab=sms|tab=tg|\/login\/sms|\/login\/telegram/.test(page), 'нет вкладок SMS и Telegram');
+    const pw = (await c.get('/login?tab=pw')).text;
+    assert.match(pw, /action="\/login\/password"/);
+    assert.ok(!/Телефон или почта/.test(pw), 'в форме пароля только почта');
+    assert.ok(!/\/login\/sms|\/login\/telegram/.test((await c.get('/login?tab=sms')).text), 'прямая ссылка на вкладку SMS открывает почту');
+    const sent = sms.calls.length;
+    assert.equal((await c.post('/login/sms/send', { phone: '+7 916 000 02 02', consent: 'on' }, ip())).status, 404);
+    assert.equal((await c.post('/login/sms/verify', { phone: '+7 916 000 02 02', code: '123456' }, ip())).status, 404);
+    assert.equal((await c.post('/login/telegram/start', { consent: 'on' }, ip())).status, 404);
+    assert.equal((await c.post('/login/telegram/verify', { token: 'x', code: '123456' }, ip())).status, 404);
+    assert.equal(sms.calls.length, sent, 'SMS не уходит');
+    const forgot = (await c.get('/login/forgot')).text;
+    assert.ok(!/Код по SMS|Код в Telegram/.test(forgot));
+    assert.match(forgot, /Прислать ссылку на почту/);
+  } finally { await def.stop(); }
 });
 
 test('без SMTP, SMS и бота вход выключен: страницы нет, ссылки в шапке нет', async () => {
@@ -525,7 +554,7 @@ test('привязка Telegram: чужая ссылка и просроченн
 });
 
 test('без бота раздела Telegram нет', async () => {
-  const only = await startShop('cab_sms', { SMS_PROVIDER: 'console' });
+  const only = await startShop('cab_sms', { SMS_PROVIDER: 'console', LOGIN_SMS: '1' });
   try {
     const c = client(only.base);
     await loginAs(only, c, '79160000508');

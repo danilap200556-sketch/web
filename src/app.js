@@ -171,7 +171,7 @@ function createApp(cfg, db, opts = {}) {
         deliveryData: d,
         path: req.path,
         footerPages: await pages.footer(),
-        loginEnabled: mail.enabled() || sms.enabled() || bot.enabled(),
+        loginEnabled: mail.enabled() || (cfg.customer.loginSms && sms.enabled()) || (cfg.customer.loginTelegram && bot.enabled()),
         customer: req.customer ? { id: req.customer.id, name: req.customer.name, phone: req.customer.phone, status: await loyalty.statusOf(req.customer) } : null,
       };
       res.locals.ctx = req.ctx;

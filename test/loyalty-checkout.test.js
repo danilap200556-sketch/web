@@ -6,7 +6,7 @@ const { startShop, client, addProduct, addSitePrice, ymd, loginAs, placeOrder, a
 let shop, tg, pidA, pidB;
 test.before(async () => {
   tg = await fakeTelegram();
-  shop = await startShop('loyco', { TELEGRAM_BOT_TOKEN: '123456:TEST-token-abcdefghijklmnopqrstuvwxyz0123', TELEGRAM_CHAT_ID: '111', TELEGRAM_API_URL: tg.url, PUBLIC_URL: 'https://shop.test', TRUST_PROXY: '1' });
+  shop = await startShop('loyco', { LOGIN_TELEGRAM: '1', TELEGRAM_BOT_TOKEN: '123456:TEST-token-abcdefghijklmnopqrstuvwxyz0123', TELEGRAM_CHAT_ID: '111', TELEGRAM_API_URL: tg.url, PUBLIC_URL: 'https://shop.test', TRUST_PROXY: '1' });
   pidA = await addProduct(shop.db, { sku: 'LC-1_42', name: 'Кроссовки Nike Loyal «Regular»', price: 10000, qty: 200 });
   pidB = await addProduct(shop.db, { sku: 'LC-2_42', name: 'Кроссовки Nike Loyal «Sale»', price: 8000, qty: 200 });
   await addSitePrice(shop.db, 'LC-2', { price: 8000, sale: 6000, from: ymd(-1), to: ymd(5) });

@@ -369,6 +369,13 @@ a.stat:hover { border-color: var(--line-strong); color: inherit; }
 .heromedia__form .field { flex: 1 1 280px; }
 .heromedia__progress { width: 100%; height: 8px; }
 .heromedia__msg--report { white-space: pre-line; flex-basis: 100%; }
+.pfilters { display: grid; gap: 10px; }
+.pfilters__more > summary { cursor: pointer; color: var(--text-muted); font-weight: 600; }
+.pfilters__more[open] { display: grid; gap: 10px; }
+.pfilters__range { display: inline-flex; align-items: center; gap: 6px; color: var(--text-muted); white-space: nowrap; }
+.pfilters__range input.pricein { width: 96px; flex: none; }
+.pfilters__range input.pricein--s { width: 70px; }
+.importbox__parts { display: flex; flex-wrap: wrap; gap: 8px 18px; flex-basis: 100%; }
 .importbox { display: grid; gap: 10px; padding-top: 16px; margin-top: 16px; border-top: 1px solid var(--line); }
 .importbox h3 { margin: 0; font-size: 15px; }
 .importbox p, .importbox ul { margin: 0; }

@@ -16,7 +16,7 @@ const { OWN_BASE, SITE_PHOTO_BASE } = require('../ext');
 const { DEPARTMENTS } = require('../model');
 const { photoUrl } = require('../shopviews');
 const { norm } = require('../catalog');
-const { MAX_PHOTOS, preparePhoto } = require('../own');
+const { MAX_PHOTOS, preparePhoto, soldMap } = require('../own');
 const { writeXlsx, readXlsx, cellDate, isZip } = require('../xlsx');
 const { PhotoFetchError } = require('../photofetch');
 const { pager } = require('./layout');
@@ -32,10 +32,15 @@ const ZIP_LIMIT = 150 * 1024 * 1024;     // у сервера 2 ГБ памят�
 
 const KINDS = { stock: 'Склад', own: 'Свой товар', ext: 'Электроника партнёра' };
 const kindOf = (m) => (m.own ? 'own' : m.ext ? 'ext' : 'stock');
-const SHOW = { '': 'Все', visible: 'На сайте', hidden: 'Скрытые', nophoto: 'Без фото', sitephoto: 'Со своими фото', out: 'Нет в наличии' };
+const SHOW = { '': 'Показ: любой', visible: 'На сайте', hidden: 'Скрытые', noprice: 'Скрытые: нет цены', nophoto: 'Скрытые: нет фото' };
+const STOCK = { '': 'Остаток: любой', in: 'Остаток: есть', 0: 'Остаток: 0 (нет в наличии)', 1: 'Остаток: 1', '2-5': 'Остаток: 2-5', '6-10': 'Остаток: 6-10', '11+': 'Остаток: 11 и больше' };
+const PHOTO = { '': 'Фото: любые', none: 'Без фото', one: 'Одно фото', many: '2 фото и больше', site: 'Свои фото (загружены здесь)', source: 'Фото склада или партнёра' };
+const SALE = { '': 'Скидка: любая', yes: 'Со скидкой', no: 'Без скидки' };
+const SORT = { '': 'Сначала на сайте, по бренду', price: 'Цена: дешевле', '-price': 'Цена: дороже', qty: 'Остаток: меньше', '-qty': 'Остаток: больше', new: 'Сначала новые' };
+// Части таблицы Excel: код и название есть всегда, остальное - по выбору (выгрузка и загрузка только цен, только остатков...)
+const PARTS = { info: 'Описание товара (тип, раздел, бренд, артикул, показ)', prices: 'Цены и скидки', stock: 'Остатки и размеры', photos: 'Фото (ссылки и имена для архива)' };
+const PART_FILE = { prices: 'ceny', stock: 'ostatki', photos: 'foto', info: 'opisanie' };
 const REASON = { manual: 'скрыта вручную', own_off: 'скрыт в «Свои товары»', no_photo: 'нет фото', no_price: 'нет цены', note_only: 'только размеры с пометками' };
-const HEAD = ['Код', 'Тип', 'Раздел', 'Бренд', 'Название', 'Артикул', 'Цена', 'Цена со скидкой', 'Скидка с', 'Скидка по', 'Цена на сайте', 'Остаток', 'Размеры', 'На сайте', 'Фото', 'Имя в архиве фото'];
-const WIDTHS = [22, 16, 12, 14, 48, 16, 11, 11, 11, 11, 11, 9, 24, 18, 60, 22];
 
 // «12 990», «12990,50» -> число; пусто -> null; мусор -> { error }
 function parsePrice(v) {
@@ -55,12 +60,13 @@ function normSize(v) {
   return s;
 }
 // «40:2; 41:1» (или «40, 41» - по одной штуке) -> [{ size, qty }]; ошибка -> { error }
-function parseSizes(text) {
+function parseSizes(text, { needQty = false } = {}) {
   const out = [];
   const seen = new Set();
   for (const part of String(text || '').split(/[;\n]+|,\s+/).map((x) => x.trim()).filter(Boolean)) {
     const m = /^(.*?)(?:\s*[:=]\s*(\d{1,4}))?$/.exec(part);
     const size = normSize(m[1] === '-' ? '' : m[1]);
+    if (needQty && m[2] === undefined) return { error: `у размера «${size || 'без размера'}» не указан остаток: пишите «40:2»` };
     if (seen.has(size.toLowerCase())) return { error: `размер «${size}» указан дважды` };
     seen.add(size.toLowerCase());
     out.push({ size, qty: m[2] === undefined ? 1 : Number(m[2]) });
@@ -86,14 +92,26 @@ module.exports = function mount({ db, cfg, auth, render, router, catalog, media,
   const siteBase = (req) => cfg.publicUrl || `${req.protocol}://${req.get('host')}`;
 
   // ---------- Отбор товаров по фильтрам (список, выгрузки) ----------
+  const oneOf = (map, v) => (Object.prototype.hasOwnProperty.call(map, String(v ?? '')) ? String(v ?? '') : '');
+  const numOrEmpty = (v) => { const t = String(v ?? '').replace(/[\s ₽]/g, '').replace(',', '.'); return /^\d{1,9}(\.\d+)?$/.test(t) ? t : ''; };
   function readFilters(src) {
     return {
       q: str(src.q, 60),
       dept: DEPARTMENTS[src.dept] ? src.dept : '',
       kind: KINDS[src.kind] ? src.kind : '',
-      show: SHOW[src.show] !== undefined ? String(src.show || '') : '',
+      brand: str(src.brand, 60),
+      show: oneOf(SHOW, src.show),
+      stock: oneOf(STOCK, src.stock),
+      qmin: numOrEmpty(src.qmin),
+      qmax: numOrEmpty(src.qmax),
+      pmin: numOrEmpty(src.pmin),
+      pmax: numOrEmpty(src.pmax),
+      sale: oneOf(SALE, src.sale),
+      photo: oneOf(PHOTO, src.photo),
+      sort: oneOf(SORT, src.sort),
     };
   }
+  const moreSet = (f) => Boolean(f.show || f.stock || f.qmin || f.qmax || f.pmin || f.pmax || f.sale || f.photo || f.sort);
   const filterQs = (f, extra = {}) => { const u = new URLSearchParams(); for (const [k, v] of Object.entries({ ...f, ...extra })) if (v) u.set(k, v); return u.toString(); };
   async function pick(f) {
     await catalog.ensure();
@@ -101,12 +119,33 @@ module.exports = function mount({ db, cfg, auth, render, router, catalog, media,
     let list = (catalog.allModels || []).filter((m) => tokens.every((t) => m.search.includes(t)));
     if (f.dept) list = list.filter((m) => m.dept === f.dept);
     if (f.kind) list = list.filter((m) => kindOf(m) === f.kind);
+    if (f.brand) { const b = f.brand.toLowerCase(); list = list.filter((m) => (m.brand || '').toLowerCase() === b); }
     if (f.show === 'visible') list = list.filter((m) => !m.hidden);
     if (f.show === 'hidden') list = list.filter((m) => m.hidden);
-    if (f.show === 'nophoto') list = list.filter((m) => !m.photos.length);
-    if (f.show === 'sitephoto') list = list.filter((m) => m.sitePhotos);
-    if (f.show === 'out') list = list.filter((m) => !m.inStock);
-    return list.sort((a, b) => Number(a.hidden) - Number(b.hidden) || (a.brand || '').localeCompare(b.brand || '', 'ru') || a.title.localeCompare(b.title, 'ru'));
+    if (f.show === 'noprice') list = list.filter((m) => m.hideReason === 'no_price');
+    if (f.show === 'nophoto') list = list.filter((m) => m.hideReason === 'no_photo');
+    const range = { in: [1, Infinity], 0: [0, 0], 1: [1, 1], '2-5': [2, 5], '6-10': [6, 10], '11+': [11, Infinity] }[f.stock];
+    if (range) list = list.filter((m) => m.qty >= range[0] && m.qty <= range[1]);
+    if (f.qmin) list = list.filter((m) => m.qty >= Number(f.qmin));
+    if (f.qmax) list = list.filter((m) => m.qty <= Number(f.qmax));
+    if (f.pmin) list = list.filter((m) => m.price >= Number(f.pmin));
+    if (f.pmax) list = list.filter((m) => m.price > 0 && m.price <= Number(f.pmax));
+    if (f.sale === 'yes') list = list.filter((m) => m.oldPrice > 0);
+    if (f.sale === 'no') list = list.filter((m) => !(m.oldPrice > 0));
+    if (f.photo === 'none') list = list.filter((m) => !m.photos.length);
+    if (f.photo === 'one') list = list.filter((m) => m.photos.length === 1);
+    if (f.photo === 'many') list = list.filter((m) => m.photos.length >= 2);
+    if (f.photo === 'site') list = list.filter((m) => m.sitePhotos);
+    if (f.photo === 'source') list = list.filter((m) => !m.own && !m.sitePhotos && m.photos.length);
+    const byName = (a, b) => (a.brand || '').localeCompare(b.brand || '', 'ru') || a.title.localeCompare(b.title, 'ru');
+    const cmp = {
+      price: (a, b) => (a.price || Infinity) - (b.price || Infinity) || byName(a, b),
+      '-price': (a, b) => b.price - a.price || byName(a, b),
+      qty: (a, b) => a.qty - b.qty || byName(a, b),
+      '-qty': (a, b) => b.qty - a.qty || byName(a, b),
+      new: (a, b) => b.createdAt - a.createdAt || byName(a, b),
+    }[f.sort] || ((a, b) => Number(a.hidden) - Number(b.hidden) || byName(a, b));
+    return list.sort(cmp);
   }
 
   // ---------- Цены ----------
@@ -178,6 +217,22 @@ module.exports = function mount({ db, cfg, auth, render, router, catalog, media,
   }
   const samePrice = (a, b) => sameNum(a.price, b.price) && sameNum(a.sale, b.sale) && (a.sale === null || ((a.from || '') === (b.from || '') && (a.to || '') === (b.to || '')));
 
+  // ---------- Остатки своих товаров ----------
+  // sizes - [{ size, qty }], qty - «осталось сейчас» (как в форме «Свои товары»): поступило = осталось + продано по заказам.
+  // Размеры, которых нет в списке, не меняются; новые размеры добавляются.
+  async function saveOwnStock(m, sizes) {
+    await db.tx(async (c) => {
+      const cur = (await c.query('SELECT id, size, sort FROM webshop.own_sizes WHERE product_id = $1 FOR UPDATE', [m.own.id])).rows;
+      const sold = await soldMap(c, cur.map((x) => OWN_BASE + x.id));
+      let sort = cur.reduce((a, x) => Math.max(a, x.sort + 1), 0);
+      for (const x of sizes) {
+        const ex = cur.find((y) => y.size.toLowerCase() === x.size.toLowerCase());
+        if (ex) await c.query('UPDATE webshop.own_sizes SET received = $2 WHERE id = $1', [ex.id, x.qty + (sold.get(OWN_BASE + ex.id) || 0)]);
+        else await c.query('INSERT INTO webshop.own_sizes (product_id, size, received, sort) VALUES ($1, $2, $3, $4)', [m.own.id, x.size, x.qty, sort++]);
+      }
+    });
+  }
+
   // ---------- Фото ----------
   // Новый набор фото модели: items - по порядку { id } (уже есть: своё, склада, партнёра) или { buf } (новый JPEG после preparePhoto).
   // Свои фото этой модели остаются как есть (меняется только порядок), фото склада и партнёра копируются в свои.
@@ -237,26 +292,58 @@ module.exports = function mount({ db, cfg, auth, render, router, catalog, media,
       const role = req.admin.user.role;
       const editable = shown.filter((m) => canPrice(role, m));
       const counts = { stock: 0, own: 0, ext: 0 };
-      for (const m of catalog.allModels || []) counts[kindOf(m)]++;
+      const brandSet = new Map();
+      for (const m of catalog.allModels || []) { counts[kindOf(m)]++; if (m.brand) brandSet.set(m.brand.toLowerCase(), m.brand); }
+      const brands = [...brandSet.values()].sort((a, b) => a.localeCompare(b, 'ru'));
       const back = `/admin/products?${filterQs(f, { page: page > 1 ? page : '' })}`;
       const val = (v) => (v === null || v === undefined ? '' : v);
       const body = html`
       <section class="card card--pad">
         <p class="muted">Все позиции сайта: со склада ${num(counts.stock)}, свои товары ${num(counts.own)}, электроника партнёров ${num(counts.ext)}.
           Цены можно править прямо в таблице, фото - на странице товара (кнопка «Фото и цена»). Всё это можно сделать и файлом: выгрузите таблицу Excel, поправьте и загрузите обратно (внизу страницы).</p>
-        <form class="filters" method="get" action="/admin/products">
-          <label class="search"><input type="search" name="q" value="${f.q}" placeholder="Название, бренд, артикул"></label>
-          <select name="dept" data-autosubmit aria-label="Раздел"><option value="">Все разделы</option>${Object.entries(DEPARTMENTS).map(([k, d]) => html`<option value="${k}" ${f.dept === k ? 'selected' : ''}>${d.title}</option>`)}</select>
-          <select name="kind" data-autosubmit aria-label="Откуда"><option value="">Все источники</option>${Object.entries(KINDS).map(([k, t]) => html`<option value="${k}" ${f.kind === k ? 'selected' : ''}>${t}</option>`)}</select>
-          <select name="show" data-autosubmit aria-label="Показ">${Object.entries(SHOW).map(([k, t]) => html`<option value="${k}" ${f.show === k ? 'selected' : ''}>${t}</option>`)}</select>
-          <button class="btn" type="submit">Найти</button>
+        <form class="pfilters" method="get" action="/admin/products">
+          <div class="filters">
+            <label class="search"><input type="search" name="q" value="${f.q}" placeholder="Название, бренд, артикул"></label>
+            <select name="dept" data-autosubmit aria-label="Раздел"><option value="">Все разделы</option>${Object.entries(DEPARTMENTS).map(([k, d]) => html`<option value="${k}" ${f.dept === k ? 'selected' : ''}>${d.title}</option>`)}</select>
+            <select name="kind" data-autosubmit aria-label="Откуда"><option value="">Все источники</option>${Object.entries(KINDS).map(([k, t]) => html`<option value="${k}" ${f.kind === k ? 'selected' : ''}>${t}</option>`)}</select>
+            <select name="brand" data-autosubmit aria-label="Бренд"><option value="">Все бренды</option>${brands.map((b) => html`<option value="${b}" ${f.brand.toLowerCase() === b.toLowerCase() ? 'selected' : ''}>${b}</option>`)}</select>
+            <button class="btn" type="submit">Найти</button>
+          </div>
+          <details class="pfilters__more" ${moreSet(f) ? 'open' : ''}><summary>Ещё фильтры${moreSet(f) ? ' (заданы)' : ''}</summary>
+            <div class="filters">
+              <select name="stock" data-autosubmit aria-label="Остаток">${Object.entries(STOCK).map(([k, t]) => html`<option value="${k}" ${f.stock === k ? 'selected' : ''}>${t}</option>`)}</select>
+              <span class="pfilters__range">Остаток от <input class="pricein pricein--s" name="qmin" value="${f.qmin}" inputmode="numeric" aria-label="Остаток от"> до <input class="pricein pricein--s" name="qmax" value="${f.qmax}" inputmode="numeric" aria-label="Остаток до"></span>
+              <span class="pfilters__range">Цена от <input class="pricein" name="pmin" value="${f.pmin}" inputmode="decimal" aria-label="Цена от"> до <input class="pricein" name="pmax" value="${f.pmax}" inputmode="decimal" aria-label="Цена до"> ₽</span>
+            </div>
+            <div class="filters">
+              <select name="sale" data-autosubmit aria-label="Скидка">${Object.entries(SALE).map(([k, t]) => html`<option value="${k}" ${f.sale === k ? 'selected' : ''}>${t}</option>`)}</select>
+              <select name="photo" data-autosubmit aria-label="Фото">${Object.entries(PHOTO).map(([k, t]) => html`<option value="${k}" ${f.photo === k ? 'selected' : ''}>${t}</option>`)}</select>
+              <select name="show" data-autosubmit aria-label="Показ">${Object.entries(SHOW).map(([k, t]) => html`<option value="${k}" ${f.show === k ? 'selected' : ''}>${t}</option>`)}</select>
+              <select name="sort" data-autosubmit aria-label="Порядок">${Object.entries(SORT).map(([k, t]) => html`<option value="${k}" ${f.sort === k ? 'selected' : ''}>${t}</option>`)}</select>
+              <button class="btn" type="submit">Применить</button>
+              <a class="btn btn--ghost" href="/admin/products">Сбросить все</a>
+            </div>
+          </details>
         </form>
+      </section>
+      <section class="card card--pad">
+        <h2>Выгрузить</h2>
+        <p class="muted">Выгружаются товары по текущему отбору: найдено <b>${num(list.length)}</b>. Код и название в таблице есть всегда, остальные колонки - по выбору.</p>
         <p class="filters">
           ${can(role, 'own') ? html`<a class="btn btn--primary" href="/admin/own/new">Добавить товар</a>` : ''}
-          <a class="btn" href="/admin/products.xlsx?${filterQs(f)}">Выгрузить в Excel</a>
-          <a class="btn" href="/admin/products/photos.zip?${filterQs(f)}">Выгрузить фото (ZIP)</a>
-          <span class="muted">Выгружаются товары по текущему отбору: найдено ${num(list.length)}.</span>
+          <a class="btn" href="/admin/products.xlsx?${filterQs(f)}">Excel: всё</a>
+          <a class="btn" href="/admin/products.xlsx?${filterQs(f, { part: 'prices' })}">Excel: только цены</a>
+          <a class="btn" href="/admin/products.xlsx?${filterQs(f, { part: 'stock' })}">Excel: только остатки</a>
+          <a class="btn" href="/admin/products.xlsx?${filterQs(f, { part: 'photos' })}">Excel: только фото</a>
+          <a class="btn" href="/admin/products/photos.zip?${filterQs(f)}">Фото архивом (ZIP)</a>
         </p>
+        <details><summary>Выбрать колонки самому</summary>
+          <form class="filters" method="get" action="/admin/products.xlsx">
+            ${Object.entries(f).filter(([, v]) => v).map(([k, v]) => html`<input type="hidden" name="${k}" value="${v}">`)}
+            ${Object.entries(PARTS).map(([k, t]) => html`<label class="check"><input type="checkbox" name="part" value="${k}" checked><span>${t}</span></label>`)}
+            <button class="btn" type="submit">Выгрузить выбранное</button>
+          </form>
+        </details>
       </section>
       <form method="post" action="/admin/products/prices" class="card">${req.adminCsrf}
         <input type="hidden" name="back" value="${back}">
@@ -290,19 +377,26 @@ module.exports = function mount({ db, cfg, auth, render, router, catalog, media,
 
   function importBlock(req) {
     return html`<section class="card card--pad"><h2>Загрузить файлом</h2>
-      <div class="importbox"><h3>Таблица Excel: цены, фото по ссылкам, новые товары</h3>
+      <div class="importbox"><h3>Таблица Excel: цены, остатки, фото по ссылкам, новые товары</h3>
       <p class="muted">Файл .xlsx (подойдёт и .csv): выгрузите таблицу кнопкой «Выгрузить в Excel», поправьте и загрузите сюда. Строки находятся по колонке «Код».
-        Меняются только колонки, которые есть в файле: можно оставить, например, только «Код» и «Цена».</p>
+        Меняются только колонки, которые есть в файле (например, таблица «только цены» меняет только цены), и только то, что отмечено галочками у кнопки загрузки.</p>
       <ul class="muted">
         <li><b>Цена, Цена со скидкой, Скидка с, Скидка по</b> - пустая цена у товара склада возвращает цену склада, у электроники - автоматическую. Даты - ГГГГ-ММ-ДД или ДД.ММ.ГГГГ.</li>
         <li><b>Фото</b> - ссылки на фото через пробел или с новой строки, первое - главное. Ссылки на фото этого сайта из выгрузки можно переставлять и удалять;
           новые фото скачиваются по ссылкам (подойдут прямые ссылки на картинки и ссылки «поделиться» Яндекс Диска и Google Диска). Пустая ячейка фото не меняет.</li>
         <li><b>Новый товар</b> - строка без кода: нужны Название, Раздел (Обувь, Одежда, Аксессуары или Электроника) и Цена; Размеры - «40:2; 41:1» (размер:сколько штук),
           без размеров - один товар с «Остаток» штук. Товар появится в «Свои товары». Если указан Артикул, а свой товар с таким артикулом уже есть, обновится он.</li>
-        <li>Колонки «Тип», «Цена на сайте», «На сайте» только для справки и не загружаются. Размеры и остатки уже добавленных товаров меняются в «Свои товары».</li>
+        <li><b>Остаток, Размеры</b> - сколько штук осталось сейчас, у своих товаров: без размеров - число в «Остаток», с размерами - «40:2; 41:0» в «Размеры»
+          (новый размер добавится, размеры, которых нет в ячейке, не меняются). Остатки товаров склада и электроники приходят из приложения «Склад» и от партнёров, файлом они не меняются.</li>
+        <li>Колонки «Тип», «Цена на сайте», «На сайте» только для справки и не загружаются.</li>
       </ul>
       <form class="heromedia__form" action="/admin/products/import" method="post" data-hero-upload data-max="${TABLE_LIMIT}" data-csrf="${req.admin.csrf}">${req.adminCsrf}
         <label class="field">Таблица (.xlsx или .csv)<input type="file" name="file" accept=".xlsx,.csv,.txt,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" required data-hero-file></label>
+        <div class="importbox__parts"><span class="muted">Загрузить из файла:</span>
+          <label class="check"><input type="checkbox" name="prices" checked data-upload-flag><span>цены</span></label>
+          <label class="check"><input type="checkbox" name="stock" checked data-upload-flag><span>остатки</span></label>
+          <label class="check"><input type="checkbox" name="photos" checked data-upload-flag><span>фото</span></label>
+          <label class="check"><input type="checkbox" name="create" checked data-upload-flag><span>новые товары</span></label></div>
         <button class="btn btn--primary" type="submit">Загрузить таблицу</button>
         <progress class="heromedia__progress" max="100" value="0" hidden data-hero-progress></progress>
         <p class="heromedia__msg heromedia__msg--report" role="status" data-hero-msg></p></form></div>
@@ -487,25 +581,43 @@ module.exports = function mount({ db, cfg, auth, render, router, catalog, media,
   });
 
   // ---------- Выгрузка в Excel ----------
+  // Колонки по частям: часть «base» (код и название) есть всегда. Колонки с одинаковыми заголовками понимает загрузка.
+  const COLUMNS = [
+    { part: 'base', head: 'Код', w: 22, get: (m) => m.key },
+    { part: 'info', head: 'Тип', w: 16, get: (m) => srcName(m) },
+    { part: 'info', head: 'Раздел', w: 12, get: (m) => (DEPARTMENTS[m.dept] ? DEPARTMENTS[m.dept].title : '') },
+    { part: 'info', head: 'Бренд', w: 14, get: (m) => m.brand || '' },
+    { part: 'base', head: 'Название', w: 48, get: (m) => m.fullName || m.title },
+    { part: 'info', head: 'Артикул', w: 16, get: (m) => (m.own ? m.own.article : (m.ext ? '' : m.key)) },
+    { part: 'prices', head: 'Цена', w: 11, get: (m, cur) => cur.price ?? '' },
+    { part: 'prices', head: 'Цена со скидкой', w: 11, get: (m, cur) => cur.sale ?? '' },
+    { part: 'prices', head: 'Скидка с', w: 11, get: (m, cur) => (cur.sale ? cur.from : '') },
+    { part: 'prices', head: 'Скидка по', w: 11, get: (m, cur) => (cur.sale ? cur.to : '') },
+    { part: 'prices', head: 'Цена на сайте', w: 11, get: (m) => m.price || '' },
+    { part: 'stock', head: 'Остаток', w: 9, get: (m) => m.qty },
+    { part: 'stock', head: 'Размеры', w: 24, get: (m) => sizesText(m) },
+    { part: 'info', head: 'На сайте', w: 18, get: (m) => (m.hidden ? `нет: ${REASON[m.hideReason] || 'скрыта'}` : 'да') },
+    { part: 'photos', head: 'Фото', w: 60, get: (m, cur, req) => photoLinks(req, m).join('\n') },
+    { part: 'photos', head: 'Имя в архиве фото', w: 22, get: (m) => zipName(m) },
+  ];
+  const readParts = (v) => { const want = [].concat(v || []).map(String).filter((x) => PARTS[x]); return want.length ? want : Object.keys(PARTS); };
+
   router.get('/products.xlsx', auth.require('products'), async (req, res, next) => {
     try {
       const f = readFilters(req.query);
+      const parts = readParts(req.query.part);
+      const cols = COLUMNS.filter((c) => c.part === 'base' || parts.includes(c.part));
       const list = await pick(f);
-      const prices = await currentPrices(list);
-      const rows = [HEAD];
+      const prices = parts.includes('prices') ? await currentPrices(list) : new Map();
+      const rows = [cols.map((c) => c.head)];
       for (const m of list) {
         const cur = prices.get(m.key) || blank;
-        rows.push([
-          m.key, srcName(m), DEPARTMENTS[m.dept] ? DEPARTMENTS[m.dept].title : '', m.brand || '', m.fullName || m.title,
-          m.own ? m.own.article : (m.ext ? '' : m.key),
-          cur.price ?? '', cur.sale ?? '', cur.sale ? cur.from : '', cur.sale ? cur.to : '',
-          m.price || '', m.qty, sizesText(m), m.hidden ? `нет: ${REASON[m.hideReason] || 'скрыта'}` : 'да',
-          photoLinks(req, m).join('\n'), zipName(m),
-        ]);
+        rows.push(cols.map((c) => c.get(m, cur, req)));
       }
       const day = new Date().toISOString().slice(0, 10);
-      res.set({ 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename="tovary-${day}.xlsx"`, 'Cache-Control': 'no-store' });
-      res.send(writeXlsx(rows, { sheet: 'Товары', widths: WIDTHS }));
+      const tag = parts.length === Object.keys(PARTS).length ? 'tovary' : `tovary-${parts.map((x) => PART_FILE[x]).join('-')}`;
+      res.set({ 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename="${tag}-${day}.xlsx"`, 'Cache-Control': 'no-store' });
+      res.send(writeXlsx(rows, { sheet: 'Товары', widths: cols.map((c) => c.w) }));
     } catch (e) { next(e); }
   });
 
@@ -591,9 +703,18 @@ module.exports = function mount({ db, cfg, auth, render, router, catalog, media,
         price: col('цена'), sale: col('ценасоскидкой', 'скидочнаяцена'), from: col('скидкас'), to: col('скидкапо'),
         sizes: col('размеры', 'размерыиостатки'), qty: col('остаток', 'количество'), photos: col('фото', 'фотографии', 'ссылкинафото'),
       };
-      if (C.key < 0 && C.name < 0) return res.status(400).json({ error: 'В первой строке нужны заголовки колонок: «Код» (для правки товаров) или «Название» (для новых товаров). Проще всего начать с выгрузки «Выгрузить в Excel»' });
-      const hasPrice = [C.price, C.sale, C.from, C.to].some((i) => i >= 0);
-      if (!hasPrice && C.photos < 0 && C.name < 0) return res.status(400).json({ error: 'В таблице нет колонок для изменения: «Цена», «Цена со скидкой», «Скидка с», «Скидка по» или «Фото»' });
+      if (C.key < 0 && C.name < 0) return res.status(400).json({ error: 'В первой строке нужны заголовки колонок: «Код» (для правки товаров) или «Название» (для новых товаров). Проще всего начать с выгрузки' });
+      // Что применять из файла (галочки у формы загрузки; без параметра - всё)
+      const only = Object.fromEntries(['prices', 'stock', 'photos', 'create'].map((k) => [k, req.query[k] !== '0']));
+      if (!Object.values(only).some(Boolean)) return res.status(400).json({ error: 'Отметьте, что загрузить из файла: цены, остатки, фото или новые товары' });
+      const hasPrice = only.prices && [C.price, C.sale, C.from, C.to].some((i) => i >= 0);
+      const hasStock = only.stock && (C.qty >= 0 || C.sizes >= 0);
+      const hasPhotos = only.photos && C.photos >= 0;
+      const canCreate = only.create && C.name >= 0;
+      if (!hasPrice && !hasStock && !hasPhotos && !canCreate) {
+        const want = [only.prices && '«Цена»', only.stock && '«Остаток» или «Размеры»', only.photos && '«Фото»', only.create && '«Название» (новые товары)'].filter(Boolean).join(', ');
+        return res.status(400).json({ error: `В таблице нет колонок для того, что отмечено: нужна хотя бы одна из колонок ${want}` });
+      }
       await catalog.ensure();
       const byKey = catalog.byKey || new Map();
       const cell = (r, i) => (i >= 0 ? String(r[i] ?? '').trim() : '');
@@ -604,6 +725,9 @@ module.exports = function mount({ db, cfg, auth, render, router, catalog, media,
       const errors = [];
       const jobs = [];
       let priced = 0;
+      let stocked = 0;
+      let stockForeign = 0;
+      let skippedNew = 0;
       let created = 0;
       let foundByArticle = 0;
       const allModels = [...byKey.values()];
@@ -622,6 +746,7 @@ module.exports = function mount({ db, cfg, auth, render, router, catalog, media,
           const found = article && ownByArticle.get(article.toLowerCase());
           if (found) { m = found; foundByArticle++; } else {
             // Новый свой товар
+            if (!canCreate) { skippedNew++; continue; }
             if (!can(role, 'own')) { errors.push(`${line}: добавлять товары может владелец или контент-менеджер`); continue; }
             const name = str(cell(r, C.name), 160);
             const dept = deptOf(cell(r, C.dept));
@@ -653,7 +778,7 @@ module.exports = function mount({ db, cfg, auth, render, router, catalog, media,
             created++;
             const stub = { key: `own:${id}`, own: { id }, photos: [], fullName: name };
             if (article2) ownByArticle.set(article2.toLowerCase(), stub);
-            const links = splitLinks(cell(r, C.photos));
+            const links = hasPhotos || only.create ? splitLinks(cell(r, C.photos)) : [];
             if (links.length) jobs.push({ m: stub, line, refs: links.slice(0, MAX_PHOTOS).map((l) => linkRef(req, l)), items: [], errors: [] });
             continue;
           }
@@ -678,15 +803,41 @@ module.exports = function mount({ db, cfg, auth, render, router, catalog, media,
             }
           }
         }
+        // Остатки: у своих товаров - «осталось сейчас»; у склада и партнёра остаток не наш (считаем, сколько таких строк отличалось)
+        if (hasStock && m.sizes) {
+          const szCell = C.sizes >= 0 ? cell(r, C.sizes) : '';
+          const qCell = C.qty >= 0 ? cell(r, C.qty) : '';
+          if (!m.own) {
+            if ((szCell && szCell !== sizesText(m)) || (qCell && Number(qCell) !== m.qty)) stockForeign++;
+          } else {
+            const single = m.sizes.length <= 1 && !(m.sizes[0] && m.sizes[0].size);
+            let want = null;
+            let bad = '';
+            if (szCell) { const ps = parseSizes(szCell, { needQty: true }); if (ps.error) bad = `размеры: ${ps.error}`; else want = ps.sizes; }
+            else if (qCell) {
+              if (!/^\d{1,4}$/.test(qCell)) bad = 'остаток: целое число от 0 до 9999';
+              else if (single) want = [{ size: m.sizes[0] ? m.sizes[0].size : '', qty: Number(qCell) }];
+              else if (Number(qCell) !== m.qty) bad = 'у товара с размерами остаток задаётся по размерам в колонке «Размеры»: «40:2; 41:1»';
+            }
+            if (bad) errors.push(`${line}: ${bad}`);
+            else if (want) {
+              const now = new Map(m.sizes.map((x) => [x.size.toLowerCase(), x.qty]));
+              if (want.some((x) => now.get(x.size.toLowerCase()) !== x.qty)) {
+                if (!can(role, 'own')) errors.push(`${line}: остатки своих товаров меняет владелец или контент-менеджер`);
+                else { await saveOwnStock(m, want); stocked++; }
+              }
+            }
+          }
+        }
         // Фото: новый набор, если ссылки отличаются от текущих
-        const links = splitLinks(cell(r, C.photos));
+        const links = hasPhotos ? splitLinks(cell(r, C.photos)) : [];
         if (links.length) {
           const refs = links.slice(0, MAX_PHOTOS).map((l) => linkRef(req, l));
           const same = refs.length === m.photos.length && refs.every((x, i) => x.id === m.photos[i]);
           if (!same) jobs.push({ m, line, refs, items: [], errors: [] });
         }
       }
-      if (priced || created) catalog.invalidate();
+      if (priced || created || stocked) catalog.invalidate();
       const downloads = jobs.reduce((a, j) => a + j.refs.filter((x) => x.url).length, 0);
       let photoModels = 0;
       if (downloads > MAX_DOWNLOADS) errors.push(`фото не загружены: в файле ${downloads} новых ссылок, а за раз можно не больше ${MAX_DOWNLOADS}. Разбейте таблицу на части`);
@@ -702,7 +853,11 @@ module.exports = function mount({ db, cfg, auth, render, router, catalog, media,
       }
       report(res, [
         `Таблица обработана: строк ${rows.length - 1}.`,
-        `Цены изменены: ${priced}. Новых товаров: ${created}${foundByArticle ? ` (ещё ${foundByArticle} найдены по артикулу)` : ''}. Фото обновлены у товаров: ${photoModels}.`,
+        [hasPrice && `Цены изменены: ${priced}.`, hasStock && `Остатки изменены: ${stocked}.`,
+          only.create && `Новых товаров: ${created}${foundByArticle ? ` (ещё ${foundByArticle} найдены по артикулу)` : ''}.`, hasPhotos && `Фото обновлены у товаров: ${photoModels}.`].filter(Boolean).join(' '),
+        ...(skippedNew ? [`Строки без кода пропущены (${skippedNew}): новые товары не отмечены.`] : []),
+        ...(stockForeign ? [`Остаток не меняется у ${stockForeign} товаров склада и электроники: он приходит из приложения «Склад» и от партнёров. Файлом меняются остатки своих товаров.`] : []),
+        ...(['prices', 'stock', 'photos'].filter((k) => !only[k]).length ? [`Не загружалось (галочки сняты): ${[!only.prices && 'цены', !only.stock && 'остатки', !only.photos && 'фото'].filter(Boolean).join(', ')}.`] : []),
       ], errors);
     } catch (e) { next(e); }
   });

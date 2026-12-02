@@ -37,6 +37,8 @@ function load(env = process.env) {
     // Название магазина по умолчанию; потом меняется в админке («Настройки»).
     shopName: env.SHOP_NAME || 'SOLEHOUSE',
     tz: env.DISPLAY_TZ || 'Europe/Moscow',
+    // Номер счётчика Яндекс Метрики (только цифры). Пусто - счётчика на сайте нет и CSP не пускает сторонние скрипты.
+    metrikaId: /^\d{4,12}$/.test(String(env.YANDEX_METRIKA_ID || '').trim()) ? String(env.YANDEX_METRIKA_ID).trim() : '',
     // Первый владелец админки создаётся при запуске, если админов ещё нет.
     bootstrapAdmin: env.ADMIN_USER && env.ADMIN_PASSWORD ? { username: env.ADMIN_USER, password: env.ADMIN_PASSWORD } : null,
     // Как долго держать кэш каталога в памяти (сек): товары и остатки правятся в приложении, сайт подхватывает сам.

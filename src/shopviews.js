@@ -239,6 +239,7 @@ function shopPage(ctx, { title, description = '', canonical = '', og = null, bod
   <link rel="stylesheet" href="/static/css/account.css?v=${ctx.assetV}">
   <link rel="stylesheet" href="/static/css/extra.css?v=${ctx.assetV}">
   <script src="/static/js/boot.js?v=${ctx.assetV}"></script>
+  ${ctx.metrikaId ? html`<script src="/static/js/metrika.js?v=${ctx.assetV}" data-ym="${ctx.metrikaId}" async></script>` : ''}
   ${jsonLd ? html`<script type="application/ld+json">${raw(JSON.stringify(jsonLd).replace(/</g, '\\u003c'))}</script>` : ''}
 </head>
 <body class="${bodyClass}">
@@ -411,6 +412,7 @@ function shopPage(ctx, { title, description = '', canonical = '', og = null, bod
   <script src="/static/js/fx.js?v=${ctx.assetV}" defer></script>
   <script src="/static/js/hero.js?v=${ctx.assetV}" defer></script>
   <script src="/static/js/v4.js?v=${ctx.assetV}" defer></script>
+  ${ctx.metrikaId ? html`<noscript><div><img src="https://mc.yandex.ru/watch/${ctx.metrikaId}" width="1" height="1" alt=""></div></noscript>` : ''}
 </body>
 </html>`;
 }

@@ -67,12 +67,24 @@ function createApp(cfg, db, opts = {}) {
   app.locals.services = services;
 
   // --- Заголовки безопасности. Скрипты и стили - только свои файлы (без inline).
+  // С Яндекс Метрикой (YANDEX_METRIKA_ID) дополнительно разрешены её адреса из справки Метрики
+  // (yandex.ru/support/metrica/ru/code/install-counter-csp), а показывать сайт во фрейме можно только Метрике (Вебвизор).
+  const ym = cfg.metrikaId ? {
+    script: ' https://mc.yandex.ru https://mc.yandex.com https://yastatic.net',
+    img: ' https://mc.yandex.ru https://mc.yandex.com',
+    connect: ' https://mc.yandex.ru https://mc.yandex.com wss://mc.yandex.ru wss://mc.yandex.com https://mc.webvisor.com https://mc.webvisor.org wss://mc.webvisor.com wss://mc.webvisor.org',
+    frame: ' blob: https://mc.yandex.ru https://mc.yandex.com',
+    child: '; child-src blob: https://mc.yandex.ru https://mc.yandex.com',
+    ancestors: 'https://metrika.yandex.ru https://metrika.yandex.com https://metrica.yandex.com',
+  } : { script: '', img: '', connect: '', frame: '', child: '', ancestors: "'none'" };
+  const csp = `default-src 'none'; script-src 'self'${ym.script}; style-src 'self'; img-src 'self' data:${ym.img}; font-src 'self'; media-src 'self'; ` +
+    `frame-src https://yandex.ru${ym.frame}${ym.child}; connect-src 'self'${ym.connect}; form-action 'self'; base-uri 'none'; frame-ancestors ${ym.ancestors}`;
   app.use((req, res, next) => {
     res.set({
-      'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; media-src 'self'; frame-src https://yandex.ru; " +
-        "connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+      'Content-Security-Policy': csp,
       'X-Content-Type-Options': 'nosniff',
-      'X-Frame-Options': 'DENY',
+      // С Метрикой фреймы ограничивает frame-ancestors (только адреса Метрики), иначе - полный запрет
+      ...(cfg.metrikaId ? {} : { 'X-Frame-Options': 'DENY' }),
       'Referrer-Policy': 'strict-origin-when-cross-origin',
       'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
     });
@@ -155,6 +167,7 @@ function createApp(cfg, db, opts = {}) {
         freeFrom: frees.length ? Math.min(...frees) : 0,
         baseUrl,
         assetV: ASSET_V,
+        metrikaId: cfg.metrikaId,
         deliveryData: d,
         path: req.path,
         footerPages: await pages.footer(),

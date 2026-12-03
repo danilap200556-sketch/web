@@ -87,8 +87,19 @@ module.exports = function mount({ db, auth, render, router, settings, autopost, 
         <div class="mform__grid">
           <label class="check field--wide"><input type="checkbox" name="enabled" ${st.enabled ? 'checked' : ''}><span>Выкладывать по расписанию</span></label>
           <label class="field">Канал<input name="channel" value="${st.channel}" placeholder="@kicksole или -1001234567890" maxlength="100"></label>
-          <label class="field field--wide">Время постов по Москве <span class="muted">(через пробел или запятую; сколько времён - столько постов в день)</span>
-            <input name="times" value="${times.join(' ')}" placeholder="09:00 12:00 15:00 18:00 21:00" maxlength="400"></label>
+          <fieldset class="field--wide apmode"><legend>Когда выкладывать</legend>
+            <label class="check"><input type="radio" name="mode" value="even" ${st.mode === 'even' ? 'checked' : ''}><span><b>Равномерно:</b> задать число постов в день, время сайт расставит сам</span></label>
+            <div class="apmode__row">
+              <label class="field">Постов в день<input name="perDay" value="${st.perDay}" inputmode="numeric" maxlength="2"></label>
+              <label class="field">Первый пост в<input type="time" name="from" value="${st.from}"></label>
+              <label class="field">Последний пост в<input type="time" name="to" value="${st.to}"></label>
+            </div>
+            <label class="check"><input type="radio" name="mode" value="times" ${st.mode !== 'even' ? 'checked' : ''}><span><b>Точное время:</b> вписать время каждого поста (сколько времён - столько постов в день)</span></label>
+            <div class="apmode__row">
+              <label class="field field--wide">Время постов по Москве <span class="muted">(через пробел или запятую)</span>
+                <input name="times" value="${(st.times && st.times.length ? st.times : times).join(' ')}" placeholder="09:00 12:00 15:00 18:00 21:00" maxlength="400"></label>
+            </div>
+          </fieldset>
           <label class="field">Фото в посте, до<input name="photos" value="${st.photos}" inputmode="numeric" maxlength="2"></label>
           <label class="field">Повторять товар не раньше чем через, дней<input name="repeatDays" value="${st.repeatDays}" inputmode="numeric" maxlength="3"></label>
           <p class="muted field--wide">Сейчас: <b>${times.length}</b> ${times.length % 10 === 1 && times.length % 100 !== 11 ? 'пост' : times.length % 10 >= 2 && times.length % 10 <= 4 && (times.length % 100 < 10 || times.length % 100 >= 20) ? 'поста' : 'постов'} в день - ${times.join(', ')}. Сначала выкладываются товары, которые ещё ни разу не выкладывались (новые первыми), потом выложенные давно.
@@ -186,7 +197,14 @@ module.exports = function mount({ db, auth, render, router, settings, autopost, 
       const channel = String(b.channel || '').trim().slice(0, 100);
       const template = String(b.template || '').replace(/\r/g, '').trim().slice(0, 2000);
       const templateOne = String(b.templateOne || '').replace(/\r/g, '').trim().slice(0, 2000);
-      const tm = parseTimes(b.times);
+      const mode = b.mode === 'even' ? 'even' : 'times';
+      const perDay = (() => { const n = parseInt(String(b.perDay ?? '').trim(), 10); return Number.isInteger(n) && n >= 1 && n <= 48 ? n : null; })();
+      const hmOk = (x) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(x || ''));
+      // В режиме «равномерно» поле точного времени может быть пустым или неверным: тогда оставляем прежнее время
+      const tm0 = parseTimes(b.times);
+      const tm = mode === 'even' && tm0.error ? { times: (await autopost.conf()).times } : tm0;
+      const evenErr = mode !== 'even' ? '' : perDay === null ? 'Постов в день: от 1 до 48'
+        : !hmOk(b.from) || !hmOk(b.to) || b.from > b.to ? 'Время: первый пост не позже последнего' : '';
       // Сетка: без изменений (совпадает с сеткой по умолчанию) или «вернуть» - храним пусто, чтобы потом подхватывать сетки сайта
       const chartsRaw = String(b.charts ?? '').replace(/\r/g, '').trim().slice(0, 30000);
       const chartsText = b.chartsReset === 'on' || !chartsRaw || chartsRaw === DEFAULT_CHARTS.trim() ? '' : chartsRaw;
@@ -195,17 +213,18 @@ module.exports = function mount({ db, auth, render, router, settings, autopost, 
         res.flash('err', `Размерная сетка не сохранена: ${ch.errors.length ? ch.errors.slice(0, 5).join('; ') : 'нет ни одного бренда'}`);
         return res.redirect('/admin/autopost');
       }
-      const err = tm.error ? `Время постов: ${tm.error}` : v.photos === null ? 'Фото в посте: от 1 до 10'
+      const err = evenErr || (tm.error ? `Время постов: ${tm.error}` : '') || (v.photos === null ? 'Фото в посте: от 1 до 10'
           : v.repeatDays === null ? 'Повтор: от 1 до 365 дней'
             : v.wmSize === null || v.wmBottom === null || v.wmOpacity === null ? 'Водяной знак: ширина 3-60 %, отступ 0-40 %, непрозрачность 5-100 %'
               : !/\{(полное_)?название\}/.test(template) ? 'В шаблоне поста нужна подстановка {название}'
-                : channel && !/^(@[A-Za-z][A-Za-z0-9_]{3,}|-?\d{5,})$/.test(autopost.chatOf(channel)) ? 'Канал: @имя_канала или числовой номер вида -100…' : '';
+                : channel && !/^(@[A-Za-z][A-Za-z0-9_]{3,}|-?\d{5,})$/.test(autopost.chatOf(channel)) ? 'Канал: @имя_канала или числовой номер вида -100…' : '');
       if (err) { res.flash('err', err); return res.redirect('/admin/autopost'); }
       if (b.enabled === 'on' && !channel) { res.flash('err', 'Укажите канал, чтобы включить выкладку'); return res.redirect('/admin/autopost'); }
       const cur = await autopost.conf();
       await settings.set({ autopost: {
         ...cur,
-        enabled: b.enabled === 'on', channel, times: tm.times, perDay: tm.times.length, repeatDays: v.repeatDays, photos: v.photos,
+        enabled: b.enabled === 'on', channel, mode, times: tm.times, perDay: mode === 'even' ? perDay : tm.times.length,
+        from: mode === 'even' ? b.from : cur.from, to: mode === 'even' ? b.to : cur.to, repeatDays: v.repeatDays, photos: v.photos,
         depts: list(b.depts).filter((d) => DEPARTMENTS[d]), kinds: list(b.kinds).filter((k) => autopost.KINDS[k]), types: list(b.types), brands: list(b.brands),
         template, templateOne: templateOne || template,
         sizeLine: String(b.sizeLine || '').trim().slice(0, 120) || cur.sizeLine,

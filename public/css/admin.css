@@ -380,6 +380,9 @@ a.stat:hover { border-color: var(--line-strong); color: inherit; }
 .aq__btns { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 .aq__btns .iconbtn { width: 34px; height: 34px; border: 1px solid var(--line); border-radius: 8px; display: inline-grid; place-items: center; text-decoration: none; }
 @media (max-width: 900px) { .aq__row { grid-template-columns: auto minmax(0, 1fr); } .aq__ph { grid-column: 2; } .aq__info, .aq__btns { grid-column: 1 / -1; justify-content: flex-start; } }
+.apmode { border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px 14px; margin: 0; display: grid; gap: 8px; }
+.apmode legend { font-weight: 650; padding: 0 4px; }
+.apmode__row { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; padding-left: 28px; }
 .apfilters { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 18px; }
 .apfilters fieldset { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 0; min-width: 0; }
 .apfilters legend { font-weight: 650; padding: 0 4px; }

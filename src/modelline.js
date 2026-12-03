@@ -1,5 +1,5 @@
 'use strict';
-// Линейка модели для фильтра каталога «Модель» (после выбора бренда): Nike → Dunk Low, Air Force 1; Jordan → 1 Low; New Balance → 9060.
+// Линейка модели для фильтра каталога «Модель» (после выбора бренда): Nike → Dunk Low, Air Force 1; Jordan → Jordan 1 Low; New Balance → 9060.
 // Из названия модели убираются цвет и пометки выпуска (Retro, SE, OG...): «Dunk Low Retro SE» → «Dunk Low», «Air Force 1 '07» → «Air Force 1».
 // После номера модели остаются только Low / Mid / High / Hi и V2: «Chuck 70 Hi», «Yeezy Boost 350 V2», «Air Jordan 1 Low».
 
@@ -20,7 +20,11 @@ const tidy = (t) => (/^(low|mid|high|hi)$/i.test(t) ? t[0].toUpperCase() + t.sli
 function modelLine(m) {
   if (!m || m.ext || m.dept === 'electronics') return '';
   let tokens = String(m.model || '').replace(/[«»"“”()]/g, ' ').split(/\s+/).filter(Boolean);
-  while (tokens.length && /^(originals|nike|adidas)$/i.test(tokens[0]) && tokens.length > 1) tokens = tokens.slice(1);
+  const jordan = /^jordan$/i.test(m.brand || '');
+  // У Jordan «Air Jordan 1 Low» и «Jordan 1 Low» - одна линейка: убираем Nike / Air / Jordan в начале, «Jordan» добавляется ниже
+  const lead = jordan ? /^(nike|air|jordan)$/i : /^(originals|nike|adidas)$/i;
+  while (tokens.length > 1 && lead.test(tokens[0])) tokens = tokens.slice(1);
+  if (jordan && tokens.length === 1 && /^(air|jordan)$/i.test(tokens[0])) tokens = [];
   const out = [];
   let num = false;
   for (const t of tokens) {
@@ -33,8 +37,8 @@ function modelLine(m) {
     if (hasDigit(t)) num = true;
   }
   let line = out.join(' ');
-  // Jordan как бренд: «4 Retro» → «Jordan 4»
-  if (/^jordan$/i.test(m.brand || '') && /^\d/.test(line)) line = `Jordan ${line}`;
+  // Jordan как бренд: «Air Jordan 1 Low» / «1 Low» → «Jordan 1 Low», «4 Retro» → «Jordan 4»
+  if (jordan && line) line = `Jordan ${line}`;
   return line;
 }
 

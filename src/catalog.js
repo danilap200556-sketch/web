@@ -235,6 +235,8 @@ class Catalog {
       if (!m.hideReason && !m.price) m.hideReason = 'no_price'; // без цены продавать нельзя
       m.hidden = !!m.hideReason;
       m.specs = m.dept === 'electronics' ? parseSpecs({ title: m.fullName || m.title, type: m.type }) : {};
+      // Jordan - отдельный бренд: всё из Nike со словом «Jordan» в названии (Air Jordan 1, Jordan 4, одежда Jordan)
+      if (!m.ext && /^nike$/i.test(m.brand || '') && /\bjordan\b/i.test(`${m.model || ''} ${m.fullName || m.title || ''}`)) m.brand = 'Jordan';
       // Линейка для фильтра «Модель»: «Nike|Dunk Low» (бренд|линейка)
       m.line = modelLine(m);
       m.lineKey = m.line ? `${m.brand}|${m.line}` : '';

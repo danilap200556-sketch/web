@@ -387,6 +387,7 @@ a.stat:hover { border-color: var(--line-strong); color: inherit; }
 .aptpl { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 18px; align-items: start; margin-bottom: 18px; }
 @media (max-width: 900px) { .aptpl { grid-template-columns: 1fr; } }
 .aptpl textarea { font-family: inherit; }
+.aptpl textarea.apcharts { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
 .apost { display: flex; gap: 16px; align-items: flex-start; padding: 14px; border: 1px solid var(--line); border-radius: 12px; max-width: 560px; }
 .apost img { border-radius: 8px; object-fit: cover; flex: none; background: #fff; }
 .appreview .apost { flex-direction: column; }

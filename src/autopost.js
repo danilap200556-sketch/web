@@ -9,7 +9,7 @@
 // самые давние первыми. Расписание: точное время постов из админки (times, по времени магазина); старые настройки без times -
 // perDay постов равномерно между from и to.
 // Если сайт был выключен, пропущенные посты не выкладываются пачкой: не чаще одного поста в 10 минут.
-const { chartFor, parseEu } = require('./sizecharts');
+const { CHARTS, parseEu } = require('./sizecharts');
 const { applyWatermark, markOf } = require('./watermark');
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -50,16 +50,68 @@ function slots(st) {
 
 // Строка размера: «5.5 US / 38 EU / 37 RU / 23.3 см» по таблице бренда (Nike/Jordan, adidas/Yeezy, New Balance);
 // размер, которого нет в таблице или у бренда без таблицы, - по запасной строке («38 EU / 37 RU»); буквенный (M, XL) - как есть
+// Размерная сетка для постов (как в прежнем боте): текст из админки.
+//   [Название: слова для поиска в бренде и названии через запятую]
+//   EU;US;RU;см     (RU можно оставить пустым - тогда EU без дробной части минус 1)
+// Строки с # - пояснения. По умолчанию - сетки сайта (Nike/Jordan, adidas/Yeezy, New Balance), дробные EU adidas округлены до 0,5.
+const round5 = (x) => Math.round(x * 2) / 2;
+function defaultCharts() {
+  const head = '# Размерная сетка для постов. Строка: EU;US;RU;см\n# [Название: слова для поиска в бренде и названии товара через запятую]\n'
+    + '# Размеры, которых нет в сетке, и бренды без сетки выводятся по строке «Если размера нет в таблице бренда».\n';
+  const kw = { nike: 'nike, jordan', adidas: 'adidas, yeezy', newbalance: 'new balance' };
+  const name = { nike: 'Nike / Jordan', adidas: 'adidas / Yeezy', newbalance: 'New Balance' };
+  return head + CHARTS.filter((c) => kw[c.key]).map((c) => `\n[${name[c.key]}: ${kw[c.key]}]\n${c.rows.map((r) => {
+    const eu = round5(parseEu(r.eu));
+    return `${numStr(eu)};${r.usM};${Math.floor(eu) - 1};${r.cm}`;
+  }).join('\n')}`).join('\n') + '\n';
+}
+const DEFAULT_CHARTS = defaultCharts();
+
+// Текст сетки -> { charts: [{ name, kw, rows: [{ eu, us, ru, cm }] }], errors: ['строка N: ...'] }
+const chartCache = new Map();
+function parseCharts(text) {
+  const src = String(text ?? '').trim() ? String(text) : DEFAULT_CHARTS;
+  if (chartCache.has(src)) return chartCache.get(src);
+  const charts = [];
+  const errors = [];
+  let cur = null;
+  src.replace(/\r/g, '').split('\n').forEach((raw, i) => {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) return;
+    const h = /^\[(.+?)(?::(.*))?\]$/.exec(line);
+    if (h) {
+      const kw = String(h[2] ?? h[1]).split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+      cur = { name: h[1].trim(), kw, rows: [] };
+      charts.push(cur);
+      return;
+    }
+    if (!cur) { errors.push(`строка ${i + 1}: сначала заголовок бренда, например [Nike: nike, jordan]`); return; }
+    const p = line.split(/[;\t|]/).map((x) => x.trim().replace(',', '.'));
+    const eu = parseEu(p[0]);
+    if (!Number.isFinite(eu) || p.length < 2) { errors.push(`строка ${i + 1}: нужно EU;US;RU;см, например 42;8.5;41;26.5`); return; }
+    cur.rows.push({ eu, us: p[1] || '', ru: p[2] || '', cm: p[3] || '' });
+  });
+  const out = { charts, errors };
+  if (chartCache.size > 20) chartCache.clear();
+  chartCache.set(src, out);
+  return out;
+}
+
 function sizeLine(m, s, st) {
   const eu = parseEu(s.size);
   if (!Number.isFinite(eu)) return s.label || s.size;
   const vals = { '{EU}': numStr(eu), '{RU}': String(Math.floor(eu) - 1), '{US}': '', '{CM}': '' };
-  const chart = chartFor(m.brand || m.fullName || m.title);
+  const hay = `${m.brand || ''} ${m.fullName || m.title || ''}`.toLowerCase();
+  const chart = parseCharts(st.charts).charts.find((c) => c.kw.some((k) => hay.includes(k)));
   let line = st.sizeFallback || '{EU} EU / {RU} RU';
-  if (chart.key !== 'universal') {
+  if (chart) {
     let best = null;
-    for (const r of chart.rows) { const d = Math.abs(parseEu(r.eu) - eu); if (d <= 0.25 && (!best || d < best.d)) best = { r, d }; }
-    if (best) { vals['{US}'] = String(best.r.usM); vals['{CM}'] = String(best.r.cm); line = st.sizeLine || '{US} US / {EU} EU / {RU} RU / {CM} см'; }
+    for (const r of chart.rows) { const d = Math.abs(r.eu - eu); if (d <= 0.25 && (!best || d < best.d)) best = { r, d }; }
+    if (best) {
+      vals['{US}'] = best.r.us; vals['{CM}'] = best.r.cm;
+      if (best.r.ru) vals['{RU}'] = best.r.ru;
+      line = st.sizeLine || '{US} US / {EU} EU / {RU} RU / {CM} см';
+    }
   }
   return line.replace(/\{(US|EU|RU|CM)\}/g, (x) => vals[x]);
 }
@@ -383,4 +435,4 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
   };
 }
 
-module.exports = { createAutopost, slots, sizeLine, parseTimes };
+module.exports = { createAutopost, slots, sizeLine, parseTimes, parseCharts, DEFAULT_CHARTS };

@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const sharp = require('sharp');
 const { startShop, adminLogin, addAdmin, addProduct, addSitePrice } = require('./helpers');
-const { createAutopost, slots, parseTimes } = require('../src/autopost');
+const { createAutopost, slots, parseTimes, parseCharts, DEFAULT_CHARTS, sizeLine } = require('../src/autopost');
 const { applyWatermark } = require('../src/watermark');
 
 // Поддельный Telegram: запоминает вызовы (JSON и multipart с файлами); getChatMember отвечает «администратор»
@@ -44,6 +44,24 @@ test('расписание: постов в день равномерно меж
   assert.deepEqual(slots({ perDay: 1, from: '12:30', to: '21:00' }), [750]);
   assert.deepEqual(slots({ perDay: 3, from: '09:00', to: '09:00' }), [540, 540, 540]);
   assert.deepEqual(slots({ times: ['21:00', '09:00', '13:15'], perDay: 5, from: '10:00', to: '21:00' }), [540, 795, 1260], 'точное время главнее');
+});
+
+test('размерная сетка для постов: по умолчанию - сетки сайта, своя сетка, свой бренд, ошибки', () => {
+  const st = { sizeLine: '{US} US / {EU} EU / {RU} RU / {CM} см', sizeFallback: '{EU} EU / {RU} RU', charts: '' };
+  const samba = { brand: 'adidas', fullName: 'Кроссовки adidas Samba OG' };
+  const line = (m, size, o = {}) => sizeLine(m, { size, label: size }, { ...st, ...o });
+  assert.equal(line(samba, '40.5'), '7.5 US / 40.5 EU / 39 RU / 25.1 см');
+  assert.equal(line({ brand: 'Nike', fullName: 'Air Jordan 1' }, '42'), '8.5 US / 42 EU / 41 RU / 26.5 см');
+  assert.equal(line({ brand: 'Puma', fullName: 'Puma Speedcat' }, '42'), '42 EU / 41 RU', 'бренд без сетки');
+  assert.equal(line(samba, 'M'), 'M', 'буквенный размер');
+  assert.ok(DEFAULT_CHARTS.includes('[adidas / Yeezy: adidas, yeezy]'));
+  const own = '# моя сетка\n[adidas: adidas]\n40.5;7.5;39;25\n42;8.5;;26.5\n\n[Puma: puma]\n42;9;41;27';
+  assert.equal(line(samba, '40.5', { charts: own }), '7.5 US / 40.5 EU / 39 RU / 25 см');
+  assert.equal(line(samba, '42', { charts: own }), '8.5 US / 42 EU / 41 RU / 26.5 см', 'пустой RU - EU минус 1');
+  assert.equal(line({ brand: 'Puma', fullName: 'Puma Speedcat' }, '42', { charts: own }), '9 US / 42 EU / 41 RU / 27 см', 'свой бренд');
+  assert.equal(line({ brand: 'Nike', fullName: 'Nike Dunk' }, '42', { charts: own }), '42 EU / 41 RU', 'Nike нет в своей сетке');
+  assert.deepEqual(parseCharts('40;7\n[Nike]\nабв;1').errors, ['строка 1: сначала заголовок бренда, например [Nike: nike, jordan]', 'строка 3: нужно EU;US;RU;см, например 42;8.5;41;26.5']);
+  assert.deepEqual(parseCharts('[Nike Dunk]\n42;8.5').charts[0].kw, ['nike dunk'], 'без двоеточия - слово поиска из названия');
 });
 
 test('точное время постов: разбор поля из админки', () => {
@@ -265,6 +283,7 @@ test.describe('автовыкладка', () => {
     assert.deepEqual([st.types, st.brands, st.depts], [['Кроссовки'], ['adidas'], ['shoes']]);
     assert.equal(st.template, '{название}\n\nЦена: {цена}');
     assert.equal(st.templateOne, st.template, 'пустой шаблон без размеров - как основной');
+    assert.equal(st.charts, '', 'сетка не менялась - хранится пусто (сетки сайта)');
     const page = (await owner.c.get('/admin/autopost')).text;
     assert.match(page, /10:00, 12:45, 15:30, 18:15, 21:00/);
     assert.match(page, /под фильтры подходит <b>1<\/b> из 2/);
@@ -279,6 +298,14 @@ test.describe('автовыкладка', () => {
     r = await owner.c.post('/admin/autopost', form({ template: 'без названия' }));
     assert.equal((await shop.services.settings.get()).autopost.template, '{название}\n\nЦена: {цена}', 'шаблон без {название} не сохраняется');
 
+    // Своя сетка: сохраняется; с ошибкой - не сохраняется; «вернуть» - снова пусто
+    await owner.c.post('/admin/autopost', form({ charts: '[adidas: adidas]\n40.5;7.5;39;25' }));
+    assert.equal((await shop.services.settings.get()).autopost.charts, '[adidas: adidas]\n40.5;7.5;39;25');
+    assert.match((await owner.c.get('/admin/autopost')).text, /adidas: 1 размеров/);
+    await owner.c.post('/admin/autopost', form({ charts: '42;8' }));
+    assert.equal((await shop.services.settings.get()).autopost.charts, '[adidas: adidas]\n40.5;7.5;39;25', 'сетка с ошибкой не сохраняется');
+    await owner.c.post('/admin/autopost', form({ charts: '[adidas: adidas]\n40.5;7.5;39;25', chartsReset: 'on' }));
+    assert.equal((await shop.services.settings.get()).autopost.charts, '');
     // Свой знак: только PNG
     const upload = async (buf) => (await fetch(`${shop.base}/admin/autopost/watermark`, { method: 'POST', headers: { cookie: [...owner.c.jar].map(([k, v]) => `${k}=${v}`).join('; '), 'x-csrf-token': owner.csrf, 'content-type': 'image/png', accept: 'application/json' }, body: buf })).status;
     assert.equal(await upload(await sharp({ create: { width: 40, height: 20, channels: 4, background: '#000' } }).png().toBuffer()), 200);

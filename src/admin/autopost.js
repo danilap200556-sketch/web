@@ -6,7 +6,7 @@ const { html, raw } = require('../html');
 const { DEPARTMENTS } = require('../model');
 const { rub, num, clampInt } = require('../util');
 const { photoUrl } = require('../shopviews');
-const { parseTimes } = require('../autopost');
+const { parseTimes, parseCharts, DEFAULT_CHARTS } = require('../autopost');
 
 const MAX_MARK = 5 * 1024 * 1024;
 const HELP = [['{название}', 'название товара (как на карточке, без типа), ссылкой на товар на сайте'], ['{полное_название}', 'название с типом («Кроссовки …»), тоже ссылкой'], ['{тип}', 'тип товара'], ['{артикул}', 'артикул'], ['{бренд}', 'бренд'],
@@ -111,6 +111,11 @@ module.exports = function mount({ db, auth, render, router, settings, autopost, 
             <label class="field field--wide">Шаблон для товара без размеров (электроника, аксессуары)<textarea name="templateOne" rows="7" maxlength="2000">${st.templateOne}</textarea></label>
             <label class="field field--wide">Строка размера<input name="sizeLine" value="${st.sizeLine}" maxlength="120"></label>
             <label class="field field--wide">Если размера нет в таблице бренда<input name="sizeFallback" value="${st.sizeFallback}" maxlength="120"></label>
+            <label class="field field--wide">Размерная сетка для постов <span class="muted">(${parseCharts(st.charts).charts.map((c) => `${c.name}: ${c.rows.length}`).join(', ')} размеров)</span>
+              <textarea name="charts" rows="14" maxlength="30000" spellcheck="false" class="apcharts">${String(st.charts || '').trim() ? st.charts : DEFAULT_CHARTS}</textarea></label>
+            <div class="field--wide muted"><p>Каждый бренд: строка <code>[Название: слова для поиска]</code> (бренд подходит, если любое из слов есть в бренде или названии товара), под ней строки <code>EU;US;RU;см</code>, например <code>42;8.5;41;26.5</code>.
+              RU можно не писать - тогда возьмётся EU без дробной части минус 1. Строки с <code>#</code> - пояснения. Чтобы вернуть сетки сайта, отметьте:</p>
+              <label class="check"><input type="checkbox" name="chartsReset"><span>Вернуть сетку по умолчанию</span></label></div>
             <div class="field--wide muted"><p>Подстановки: ${HELP.map(([k, t], i) => html`${i ? '; ' : ''}<code>${k}</code> - ${t}`)}. В строке размера: <code>{US}</code>, <code>{EU}</code>, <code>{RU}</code>, <code>{CM}</code>
               (US и см - по размерным сеткам сайта: Nike/Jordan, adidas/Yeezy, New Balance). Строка с подстановкой, которой у товара нет (например, артикул у электроники), убирается целиком.</p></div>
           </div>
@@ -182,6 +187,14 @@ module.exports = function mount({ db, auth, render, router, settings, autopost, 
       const template = String(b.template || '').replace(/\r/g, '').trim().slice(0, 2000);
       const templateOne = String(b.templateOne || '').replace(/\r/g, '').trim().slice(0, 2000);
       const tm = parseTimes(b.times);
+      // Сетка: без изменений (совпадает с сеткой по умолчанию) или «вернуть» - храним пусто, чтобы потом подхватывать сетки сайта
+      const chartsRaw = String(b.charts ?? '').replace(/\r/g, '').trim().slice(0, 30000);
+      const chartsText = b.chartsReset === 'on' || !chartsRaw || chartsRaw === DEFAULT_CHARTS.trim() ? '' : chartsRaw;
+      const ch = parseCharts(chartsText);
+      if (chartsText && (ch.errors.length || !ch.charts.length)) {
+        res.flash('err', `Размерная сетка не сохранена: ${ch.errors.length ? ch.errors.slice(0, 5).join('; ') : 'нет ни одного бренда'}`);
+        return res.redirect('/admin/autopost');
+      }
       const err = tm.error ? `Время постов: ${tm.error}` : v.photos === null ? 'Фото в посте: от 1 до 10'
           : v.repeatDays === null ? 'Повтор: от 1 до 365 дней'
             : v.wmSize === null || v.wmBottom === null || v.wmOpacity === null ? 'Водяной знак: ширина 3-60 %, отступ 0-40 %, непрозрачность 5-100 %'
@@ -197,6 +210,7 @@ module.exports = function mount({ db, auth, render, router, settings, autopost, 
         template, templateOne: templateOne || template,
         sizeLine: String(b.sizeLine || '').trim().slice(0, 120) || cur.sizeLine,
         sizeFallback: String(b.sizeFallback || '').trim().slice(0, 120) || cur.sizeFallback,
+        charts: chartsText,
         wm: { on: b.wmOn === 'on', size: v.wmSize, bottom: v.wmBottom, opacity: v.wmOpacity },
       } });
       res.flash('ok', 'Сохранено');

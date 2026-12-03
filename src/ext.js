@@ -50,6 +50,7 @@ const TYPES = [
   ['Телевизоры и мониторы', /(телевизор|монитор|проектор)/i], ['Игровые приставки', /(playstation|xbox|nintendo|приставк|steam deck|джойстик|геймпад)/i],
   ['Аксессуары', /(аксессуар|кабель|адаптер|зарядк|чехол|стилус|pencil|клавиатур|мышь|метка|airtag|держател|штатив|пленк|стекло|переходник|блок питания|ремешок|powerbank|павербанк|аккумулятор)/i],
 ];
+const TYPE_NAMES = TYPES.map(([t]) => t);   // порядок типов (прайс электроники в Telegram идёт в этом порядке)
 const typeOfTitle = (title) => { for (const [t, re] of TYPES) if (re.test(title)) return t; return 'Другая электроника'; };
 // Тип товара: по названию; если название ничего не говорит («Series 12 46mm»), по разделу сайта (идём от самого вложенного)
 // Аксессуар определяется раньше типа по ключевым словам: «Чехол для iPhone 16» - это чехол, а не смартфон.
@@ -133,4 +134,4 @@ function buildExtModels(rows, { markupPct = 0, baseUrl = '', showOldPrice = fals
   return out;
 }
 
-module.exports = { EXT_BASE, OWN_BASE, SITE_PHOTO_BASE, PRE_BASE, isPrePid, EXT_STOCK, extPid, isExtPid, isOwnPid, extPhoto, parseExtPhoto, detectBrand, typeOfTitle, typeOfRow, buildExtModels, markup, priceOf };
+module.exports = { TYPE_NAMES, EXT_BASE, OWN_BASE, SITE_PHOTO_BASE, PRE_BASE, isPrePid, EXT_STOCK, extPid, isExtPid, isOwnPid, extPhoto, parseExtPhoto, detectBrand, typeOfTitle, typeOfRow, buildExtModels, markup, priceOf };

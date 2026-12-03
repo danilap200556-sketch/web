@@ -11,7 +11,7 @@ const SECRET = 'ЗАМЕНИТЕ_НА_СЛУЧАЙНУЮ_СТРОКУ';   // л�
 const BOT_ID = '0000000000';                     // число до двоеточия в токене бота, например 8953868474
 // =====================================
 
-const METHODS = ['getMe', 'getChat', 'getChatMember', 'sendPhoto', 'sendMediaGroup', 'sendMessage'];
+const METHODS = ['getMe', 'getChat', 'getChatMember', 'sendPhoto', 'sendMediaGroup', 'sendMessage', 'editMessageText', 'deleteMessage', 'pinChatMessage'];
 
 function out(int $code, array $body): void
 {

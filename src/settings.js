@@ -64,6 +64,16 @@ function defaults(cfg) {
       charts: '',   // размерная сетка для постов (src/autopost.js, parseCharts); пусто - сетки сайта
       wm: { on: true, size: 15, bottom: 5, opacity: 100 },
     },
+    // Прайс электроники в отдельном Telegram-канале (раздел админки «Прайс электроники», src/pricebot.js):
+    // посты с ценами по разделам и закреплённое оглавление с кнопками; times - когда обновлять цены (по Москве)
+    pricebot: {
+      enabled: false, channel: '', times: ['10:00'],
+      groupBy: 'brand',   // 'brand' - раздел на тип и бренд («Смартфоны Apple»), 'type' - только тип («Смартфоны»)
+      minGroup: 3,        // бренды, у которых в типе меньше товаров, - вместе в «другие бренды»
+      onlyInStock: true, links: true, pin: true, types: [], brands: [],
+      indexText: 'KICKSOLE ELECTRONICS - прайс-лист\nЦены обновлены {дата}\n\nНажмите на раздел - откроется пост с ценами 👇\n\nДля покупки - @kicksolemanager',
+      footer: 'Для покупки - @kicksolemanager',
+    },
   };
 }
 

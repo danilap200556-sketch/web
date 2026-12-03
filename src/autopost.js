@@ -11,6 +11,7 @@
 // Если сайт был выключен, пропущенные посты не выкладываются пачкой: не чаще одного поста в 10 минут.
 const { CHARTS, parseEu } = require('./sizecharts');
 const { applyWatermark, markOf } = require('./watermark');
+const { createTg } = require('./tgapi');
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const hm = (t) => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(t || '')); return m && +m[1] < 24 && +m[2] < 60 ? +m[1] * 60 + +m[2] : null; };
@@ -118,31 +119,11 @@ function sizeLine(m, s, st) {
 }
 
 function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, log = console, now = () => new Date() }) {
-  const token = cfg.notify.autopostToken || cfg.notify.telegramToken || '';
-  const api = cfg.notify.autopostApi || cfg.notify.telegramApi;
-  const viaRelay = Boolean(cfg.notify.autopostApi);
+  const tg = createTg({ cfg, fetchImpl });
+  const { token, viaRelay, ownToken, scrub, call, chatOf } = tg;
   const tz = cfg.tz || 'Europe/Moscow';
-  const ownToken = Boolean(cfg.notify.autopostToken);
   const state = { timer: null, running: false, lastTry: 0 };
-  const scrub = (s) => (token ? String(s || '').split(token).join('***') : String(s || ''));
   const base = () => cfg.publicUrl || '';
-
-  async function call(method, body, { form = false } = {}) {
-    let res;
-    try {
-      res = await fetchImpl(`${api}/bot${token}/${method}`, { method: 'POST', signal: AbortSignal.timeout(60_000), ...(form ? { body } : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) });
-    } catch (e) {
-      // «fetch failed» ничего не объясняет: причина - в e.cause (нет связи, адрес не найден, таймаут)
-      const c = e.cause || {};
-      const code = c.code || (Array.isArray(c.errors) && c.errors[0] && c.errors[0].code) || (e.name === 'TimeoutError' ? 'таймаут' : '') || '';
-      throw new Error(scrub(`нет связи с ${viaRelay ? 'посредником (AUTOPOST_API_URL)' : 'Telegram'}${code ? ` (${code})` : ''}.`
-        + (viaRelay ? ' Проверьте адрес посредника и что файл tg-relay.php лежит на хостинге.' : ' Если с этого сервера Telegram недоступен, публикуйте через посредника: AUTOPOST_API_URL (см. раздел «Автовыкладка»).')));
-    }
-    let j = null;
-    try { j = await res.json(); } catch { j = null; }
-    if (!res.ok || !j || !j.ok) throw new Error(scrub((j && j.description) || `${viaRelay ? 'Посредник' : 'Telegram'} ответил ${res.status}${viaRelay && res.status === 403 ? ': неверный секрет или бот в адресе посредника' : ''}`));
-    return j.result;
-  }
 
   // Сохранённые настройки поверх значений по умолчанию (новые поля появляются и у старых сохранённых настроек)
   const conf = async () => {
@@ -150,13 +131,6 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
     const s = (await settings.get()).autopost || {};
     return { ...d, ...s, wm: { ...d.wm, ...(s.wm || {}) } };
   };
-  // «@kicksole», «-100123...» или ссылка https://t.me/kicksole
-  const chatOf = (c) => {
-    const t = String(c || '').trim().replace(/^https?:\/\/t\.me\//i, '').replace(/\/+$/, '');
-    if (/^-?\d{5,}$/.test(t)) return t;
-    return t ? `@${t.replace(/^@/, '')}` : '';
-  };
-
   const linkOf = (m) => `${base()}/p/${m.slug}?utm_source=telegram&utm_medium=channel&utm_campaign=autopost`;
   const articleOf = (m) => (m.own ? m.own.article : m.ext ? '' : m.key);
   const hasSizes = (m) => m.sizes.some((s) => s.qty > 0 && s.size);
@@ -408,21 +382,7 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
       return publish(next.m, st, { manual: true, own: next.caption });
     },
     // Проверка: бот видит канал и может в нём публиковать
-    async check(channel) {
-      if (!token) return { ok: false, error: 'не задан токен бота' };
-      const chat = chatOf(channel);
-      if (!chat) return { ok: false, error: 'не указан канал' };
-      try {
-        const me = await call('getMe', {});
-        const info = await call('getChat', { chat_id: chat });
-        const member = await call('getChatMember', { chat_id: chat, user_id: me.id });
-        const canPost = member.status === 'creator' || (member.status === 'administrator' && member.can_post_messages !== false);
-        return canPost ? { ok: true, bot: me.username, title: info.title || chat }
-          : { ok: false, bot: me.username, title: info.title || chat, error: `бот @${me.username} не администратор канала с правом публиковать сообщения` };
-      } catch (e) {
-        return { ok: false, error: `${scrub(e.message)} (проверьте имя канала и что бот добавлен в канал администратором)` };
-      }
-    },
+    check: tg.check,
     async recent(limit = 20) {
       const { rows } = await db.query('SELECT model_key, chat, message_id, ok, manual, error, posted_at FROM webshop.autopost_log ORDER BY id DESC LIMIT $1', [limit]);
       return rows;

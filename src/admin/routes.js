@@ -222,6 +222,7 @@ module.exports = function mount(app, services) {
   require('./own')(ctx);
   require('./products')(ctx);
   require('./autopost')(ctx);
+  require('./pricebot')(ctx);
   require('./manage')(ctx);
 
   app.use('/admin', router);

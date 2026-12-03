@@ -26,6 +26,7 @@ const { DEPARTMENTS } = require('./model');
 const { createMedia } = require('./media');
 const { fetchPhoto } = require('./photofetch');
 const { createAutopost } = require('./autopost');
+const { createPricebot } = require('./pricebot');
 const { createHeroMedia } = require('./heromedia');
 const { createLogo } = require('./logo');
 const { createPages } = require('./pages');
@@ -68,6 +69,7 @@ function createApp(cfg, db, opts = {}) {
   const services = { cfg, db, settings, catalog, delivery, carts, tracker, media, heroMedia, logo, pages, writeoff, notifier, carriers, payments, partner, accounts, sessions, codes, sms, mail, bot, loyalty,
     photoFetch: opts.photoFetch || fetchPhoto };
   services.autopost = createAutopost({ db, cfg, settings, catalog, media, fetchImpl: opts.fetchImpl });   // автовыкладка в Telegram-канал   // фото по ссылкам из таблицы «Все товары» (в тестах - поддельное)
+  services.pricebot = createPricebot({ db, cfg, settings, catalog, fetchImpl: opts.fetchImpl, ...(opts.pricebotGapMs !== undefined ? { gapMs: opts.pricebotGapMs } : {}) });   // прайс электроники в Telegram-канале
   app.locals.services = services;
 
   // --- Заголовки безопасности. Скрипты и стили - только свои файлы (без inline).
@@ -215,7 +217,7 @@ function createApp(cfg, db, opts = {}) {
     res.status(500).type('text').send('Что-то пошло не так. Попробуйте ещё раз через минуту.');
   });
 
-  app.locals.shutdown = async () => { services.autopost.stop(); mediaDisk.stop(); writeoff.stop(); await notifier.stop(); await bot.stop(); await partner.stop(); await tracker.flush(); };
+  app.locals.shutdown = async () => { services.autopost.stop(); services.pricebot.stop(); mediaDisk.stop(); writeoff.stop(); await notifier.stop(); await bot.stop(); await partner.stop(); await tracker.flush(); };
   return app;
 }
 

@@ -7,6 +7,7 @@ const { buildExtModels, SITE_PHOTO_BASE } = require('./ext');
 const { loadOwn, buildOwnModels } = require('./own');
 const { parseSpecs, SPEC_FACETS, SPEC_PARAMS, numOf } = require('./specs');
 const { preorderable, preSize } = require('./sizegrid');
+const { modelLine } = require('./modelline');
 
 const PAGE_SIZE = 24;
 // Заказы в этих статусах держат товар в резерве: из остатка склада вычитаем, пока склад не списал его сам
@@ -86,6 +87,11 @@ function passes(m, c, except) {
   if (c.dept && !skip(except, 'dept') && m.dept !== DEPT_BY_SLUG[c.dept]) return false;
   if (c.types.length && !skip(except, 'type') && !c.types.includes(m.type)) return false;
   if (c.brands.length && !skip(except, 'brand') && !c.brands.includes(m.brand)) return false;
+  // Модель (линейка) - внутри бренда: выбраны линейки Nike - у Nike только они, остальные бренды без ограничения
+  if (c.lines.length && !skip(except, 'line')) {
+    const mine = c.lines.filter((l) => l.startsWith(`${m.brand}|`));
+    if (mine.length && !mine.includes(m.lineKey)) return false;
+  }
   if (c.sizes.length && !skip(except, 'size') && !m.sizes.some((s) => s.qty > 0 && c.sizes.includes(s.size))) return false;
   if (c.min && !skip(except, 'price') && m.price < c.min) return false;
   if (c.max && !skip(except, 'price') && m.price > c.max) return false;
@@ -113,6 +119,7 @@ function normalizeCriteria(raw = {}) {
     dept: raw.dept && Object.values(DEPARTMENTS).some((d) => d.slug === raw.dept) ? raw.dept : '',
     types: arr(raw.type).map(String).slice(0, 20),
     brands: arr(raw.brand).map(String).slice(0, 20),
+    lines: arr(raw.line).map((v) => String(v).slice(0, 120)).slice(0, 40),
     sizes: arr(raw.size).map(String).slice(0, 40),
     min: num(raw.min),
     max: num(raw.max),
@@ -228,6 +235,9 @@ class Catalog {
       if (!m.hideReason && !m.price) m.hideReason = 'no_price'; // без цены продавать нельзя
       m.hidden = !!m.hideReason;
       m.specs = m.dept === 'electronics' ? parseSpecs({ title: m.fullName || m.title, type: m.type }) : {};
+      // Линейка для фильтра «Модель»: «Nike|Dunk Low» (бренд|линейка)
+      m.line = modelLine(m);
+      m.lineKey = m.line ? `${m.brand}|${m.line}` : '';
       indexModel(m);
       models.push(m);
     }
@@ -308,7 +318,10 @@ class Catalog {
 
     // Счётчики для фильтров считаем без самого фильтра, чтобы можно было расширить выбор
     // Бренд и тип - «родители» линейки и характеристик: их счётчики не зависят от выбранных характеристик (при смене родителя они сбрасываются)
-    const forBrand = base.filter((m) => passes(m, c, ['brand', ...SPEC_PARAMS]));
+    const forBrand = base.filter((m) => passes(m, c, ['brand', 'line', ...SPEC_PARAMS]));
+    // Линейки - только у выбранных брендов, считаются без собственного выбора (чтобы можно было отметить ещё одну)
+    const forLine = c.brands.length ? base.filter((m) => passes(m, c, ['line', ...SPEC_PARAMS]) && c.brands.includes(m.brand)) : [];
+    const lines = [...countBy(forLine, (m) => [m.lineKey])].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
     const forType = base.filter((m) => passes(m, c, ['type', ...SPEC_PARAMS]));
     const forSize = base.filter((m) => passes(m, c, 'size'));
     const forPrice = base.filter((m) => passes(m, c, 'price'));
@@ -327,7 +340,7 @@ class Catalog {
     }
     return {
       criteria: c, items, total, page, pages, pageSize,
-      facets: { brands, types, sizes, specs, priceMin: prices.length ? Math.min(...prices) : 0, priceMax: prices.length ? Math.max(...prices) : 0 },
+      facets: { brands, types, lines, sizes, specs, priceMin: prices.length ? Math.min(...prices) : 0, priceMax: prices.length ? Math.max(...prices) : 0 },
     };
   }
 

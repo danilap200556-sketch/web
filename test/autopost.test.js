@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const sharp = require('sharp');
 const { startShop, adminLogin, addAdmin, addProduct, addSitePrice } = require('./helpers');
-const { createAutopost, slots } = require('../src/autopost');
+const { createAutopost, slots, parseTimes } = require('../src/autopost');
 const { applyWatermark } = require('../src/watermark');
 
 // Поддельный Telegram: запоминает вызовы (JSON и multipart с файлами); getChatMember отвечает «администратор»
@@ -43,6 +43,14 @@ test('расписание: постов в день равномерно меж
   assert.deepEqual(slots({ perDay: 5, from: '10:00', to: '21:00' }), [600, 765, 930, 1095, 1260]);
   assert.deepEqual(slots({ perDay: 1, from: '12:30', to: '21:00' }), [750]);
   assert.deepEqual(slots({ perDay: 3, from: '09:00', to: '09:00' }), [540, 540, 540]);
+  assert.deepEqual(slots({ times: ['21:00', '09:00', '13:15'], perDay: 5, from: '10:00', to: '21:00' }), [540, 795, 1260], 'точное время главнее');
+});
+
+test('точное время постов: разбор поля из админки', () => {
+  assert.deepEqual(parseTimes('9:00, 21:00 12.30; 9:00'), { times: ['09:00', '12:30', '21:00'] });
+  assert.match(parseTimes('25:00').error, /не время/);
+  assert.match(parseTimes('утром').error, /не время/);
+  assert.match(parseTimes('').error, /хотя бы одно/);
 });
 
 test('водяной знак: по центру внизу, фото до 1280 px', async () => {
@@ -66,7 +74,7 @@ test.describe('автовыкладка', () => {
   const at = (iso) => () => new Date(iso);
   const make = (now) => createAutopost({ ...shop.services, now, log: { warn() {} } });
   const posts = () => tg.calls.filter((c) => c.method === 'sendPhoto' || c.method === 'sendMediaGroup');
-  const setConf = async (o) => shop.services.settings.set({ autopost: { ...shop.services.settings.defaults.autopost, enabled: true, channel: '@kstest', perDay: 2, from: '10:00', to: '12:00', ...o } });
+  const setConf = async (o) => shop.services.settings.set({ autopost: { ...shop.services.settings.defaults.autopost, enabled: true, channel: '@kstest', times: ['10:00', '12:00'], ...o } });
 
   test.before(async () => {
     tg = await fakeTg();
@@ -171,7 +179,7 @@ test.describe('автовыкладка', () => {
   test('очередь хранится: порядок ⤒ ↑ ↓ ⤓, убрать, перемешать, свой текст, примерное время', async () => {
     await shop.db.query('DELETE FROM webshop.autopost_log');
     await shop.db.query('DELETE FROM webshop.autopost_queue');
-    await setConf({ perDay: 2, from: '10:00', to: '12:00' });
+    await setConf({ times: ['10:00', '12:00'] });
     const ap = make(at('2026-12-02T06:00:00Z'));
     const keys = async () => (await ap.queue()).map((x) => x.m.key);
     assert.deepEqual(await keys(), ['AP-2', 'JI2003']);
@@ -246,12 +254,13 @@ test.describe('автовыкладка', () => {
   test('админка: доступ, настройки и фильтры, предпросмотр, свой знак, проверка канала, ручная публикация', async () => {
     assert.equal((await manager.c.get('/admin/autopost')).status, 403);
     assert.equal((await editor.c.get('/admin/autopost')).status, 200);
-    const form = (o = {}) => ({ _csrf: owner.csrf, enabled: 'on', channel: 'https://t.me/kstest', perDay: '5', from: '10:00', to: '21:00', repeatDays: '30', photos: '5',
+    const form = (o = {}) => ({ _csrf: owner.csrf, enabled: 'on', channel: 'https://t.me/kstest', times: '21:00, 10:00 12:45 15:30 18:15', repeatDays: '30', photos: '5',
       template: '{название}\n\nЦена: {цена}', templateOne: '', sizeLine: '{US} US / {EU} EU', sizeFallback: '{EU} EU', wmOn: 'on', wmSize: '15', wmBottom: '5', wmOpacity: '100', ...o });
     let r = await owner.c.post('/admin/autopost', [...Object.entries(form()), ['types', 'Кроссовки'], ['brands', 'adidas'], ['depts', 'shoes']]);
     assert.equal(r.status, 302);
     const st = (await shop.services.settings.get()).autopost;
     assert.equal(st.enabled, true);
+    assert.deepEqual(st.times, ['10:00', '12:45', '15:30', '18:15', '21:00']);
     assert.equal(st.perDay, 5);
     assert.deepEqual([st.types, st.brands, st.depts], [['Кроссовки'], ['adidas'], ['shoes']]);
     assert.equal(st.template, '{название}\n\nЦена: {цена}');
@@ -265,8 +274,8 @@ test.describe('автовыкладка', () => {
     assert.equal(pv.status, 200);
     assert.match(pv.headers.get('content-type'), /image\/jpeg/);
 
-    r = await owner.c.post('/admin/autopost', form({ perDay: '50' }));
-    assert.equal((await shop.services.settings.get()).autopost.perDay, 5, 'неверное число не сохраняется');
+    r = await owner.c.post('/admin/autopost', form({ times: '10:00 25:61' }));
+    assert.deepEqual((await shop.services.settings.get()).autopost.times, ['10:00', '12:45', '15:30', '18:15', '21:00'], 'неверное время не сохраняется');
     r = await owner.c.post('/admin/autopost', form({ template: 'без названия' }));
     assert.equal((await shop.services.settings.get()).autopost.template, '{название}\n\nЦена: {цена}', 'шаблон без {название} не сохраняется');
 

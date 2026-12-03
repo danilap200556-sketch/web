@@ -6,7 +6,8 @@
 //
 // Что выкладывается: видимые на сайте модели в наличии, с фото и ценой; можно ограничить отделами, типами товара, брендами и источниками.
 // Порядок: сначала те, что ещё ни разу не выкладывались, новые первыми; потом выложенные давно (не раньше чем через repeatDays дней),
-// самые давние первыми. Расписание: perDay постов в день, равномерно между from и to по времени магазина.
+// самые давние первыми. Расписание: точное время постов из админки (times, по времени магазина); старые настройки без times -
+// perDay постов равномерно между from и to.
 // Если сайт был выключен, пропущенные посты не выкладываются пачкой: не чаще одного поста в 10 минут.
 const { chartFor, parseEu } = require('./sizecharts');
 const { applyWatermark, markOf } = require('./watermark');
@@ -19,8 +20,27 @@ const MIN_GAP_MS = 10 * 60_000;
 const KINDS = { stock: 'Склад', own: 'Свои товары', ext: 'Электроника партнёров' };
 const kindOf = (m) => (m.own ? 'own' : m.ext ? 'ext' : 'stock');
 
-// Время публикаций за день (минуты от полуночи): perDay штук от from до to
+// «09:00 12:30, 21:00» -> ['09:00', '12:30', '21:00']: по порядку, без повторов; ошибка -> { error }
+function parseTimes(text) {
+  const parts = String(text || '').split(/[\s,;]+/).filter(Boolean);
+  const out = [];
+  for (const p of parts) {
+    const m = /^(\d{1,2})[:.](\d{2})$/.exec(p);
+    if (!m || +m[1] > 23 || +m[2] > 59) return { error: `«${p}» - не время: пишите ЧЧ:ММ, например 09:00` };
+    out.push(`${m[1].padStart(2, '0')}:${m[2]}`);
+  }
+  const times = [...new Set(out)].sort();
+  if (!times.length) return { error: 'укажите хотя бы одно время' };
+  if (times.length > 48) return { error: 'не больше 48 постов в день' };
+  return { times };
+}
+
+// Время публикаций за день (минуты от полуночи): точное время из настроек; если его нет - perDay штук от from до to
 function slots(st) {
+  if (Array.isArray(st.times) && st.times.length) {
+    const t = [...new Set(st.times.map(hm).filter((x) => x !== null))].sort((a, b) => a - b);
+    if (t.length) return t;
+  }
   const n = Math.max(1, Math.min(24, Number(st.perDay) || 1));
   const a = hm(st.from) ?? 600;
   const b = Math.max(a, hm(st.to) ?? a);
@@ -363,4 +383,4 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
   };
 }
 
-module.exports = { createAutopost, slots, sizeLine };
+module.exports = { createAutopost, slots, sizeLine, parseTimes };

@@ -320,6 +320,10 @@ select:focus, .field input:focus, .field textarea:focus { border-color: var(--in
 .sizes--grid .size b { font-size: 15.5px; }
 .sizes--grid .size small { font-size: 11px; font-weight: 500; color: var(--muted); }
 .sizes--grid .size input:checked + span small { color: rgba(255,255,255,.8); }
+/* В наличии: чёрная рамка и чёрная подпись «в наличии» */
+.sizes--grid .size:not(.is-pre):not(.is-off) span { border-color: var(--ink); }
+.sizes--grid .size:not(.is-pre):not(.is-off) small { color: var(--ink); font-weight: 600; }
+.sizes--grid .size:not(.is-pre):not(.is-off) input:checked + span small { color: #fff; }
 .sizes--grid .size.is-pre span { border-style: dashed; background: color-mix(in srgb, var(--line) 25%, var(--surface)); }
 .sizes--grid .size.is-pre input:checked + span { background: var(--ink); border-style: solid; }
 .prenote { display: flex; gap: 8px; align-items: flex-start; margin: -8px 0 16px; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--line) 35%, transparent); font-size: 13.5px; }

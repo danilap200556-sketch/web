@@ -15,6 +15,20 @@ function chartOfModel(m, chartsText) {
   return parseCharts(chartsText).charts.find((c) => c.kw.some((k) => hay.includes(k))) || null;
 }
 
+// US / RU / см для размера EU по сетке: точное совпадение, иначе ближайший размер сетки не дальше 0,5 (при равенстве - больший)
+function convert(eu, chart) {
+  if (!chart || !Number.isFinite(eu)) return null;
+  let best = null;
+  for (const r of chart.rows) { const d = Math.abs(r.eu - eu); if (d <= 0.5 && (!best || d < best.d - 1e-9 || (Math.abs(d - best.d) < 1e-9 && r.eu > best.r.eu))) best = { r, d }; }
+  return best ? { us: best.r.us, ru: best.r.ru || String(Math.floor(eu) - 1), cm: best.r.cm } : null;
+}
+
+// Сетка для фильтра «Размер» в каталоге: выбран один бренд с сеткой - его сетка, иначе сетка Nike (самая частая)
+function chartForFilter(brands, chartsText) {
+  const one = brands.length === 1 ? chartOfModel({ brand: brands[0] }, chartsText) : null;
+  return one || chartOfModel({ brand: 'nike' }, chartsText) || parseCharts(chartsText).charts[0] || null;
+}
+
 // Можно ли заказать модель «под заказ»: обувь сайта (склад или свой товар, не партнёр), видимая, с ценой
 const preorderable = (m, pre) => Boolean(pre && pre.enabled && m.dept === 'shoes' && !m.ext && !m.hidden && m.price > 0);
 
@@ -22,7 +36,15 @@ const preorderable = (m, pre) => Boolean(pre && pre.enabled && m.dept === 'shoes
 // Размеры модели - все (в наличии и без остатка), к ним - размеры сетки бренда, которых у модели нет.
 function grid(m, { chartsText = '', pre = null } = {}) {
   const chart = chartOfModel(m, chartsText);
-  const rowOf = (eu) => (chart && Number.isFinite(eu) ? chart.rows.find((r) => Math.abs(r.eu - eu) <= 0.01) || null : null);
+  const exact = (eu) => (chart && Number.isFinite(eu) ? chart.rows.find((r) => Math.abs(r.eu - eu) <= 0.01) || null : null);
+  // Размер в наличии, которого нет в сетке (например, 39.5 у Nike): US, RU и см ближайшего размера сетки (при равенстве - большего),
+  // чтобы на вкладках US / RU / СМ не было подписей «39.5 EU». Дальше 0,5 размера соответствие не подбирается.
+  const nearest = (eu) => {
+    if (!chart || !Number.isFinite(eu)) return null;
+    let best = null;
+    for (const r of chart.rows) { const d = Math.abs(r.eu - eu); if (d <= 0.5 && (!best || d < best.d - 1e-9 || (Math.abs(d - best.d) < 1e-9 && r.eu > best.r.eu))) best = { r, d }; }
+    return best ? best.r : null;
+  };
   const tiles = new Map();
   for (const s of m.sizes) {
     if (!s.size) continue;
@@ -33,9 +55,11 @@ function grid(m, { chartsText = '', pre = null } = {}) {
   }
   const can = preorderable(m, pre);
   if (can && chart) for (const r of chart.rows) { const k = numStr(r.eu); if (!tiles.has(k)) tiles.set(k, { key: k, eu: r.eu, label: k, size: null }); }
-  const out = [...tiles.values()].map((t) => {
-    const r = rowOf(t.eu);
+  // Сетка бренда есть: раскупленный размер, которого нет в сетке, не показывается (под заказ его не заказать - такого размера у бренда нет)
+  const list = [...tiles.values()].filter((t) => !chart || !Number.isFinite(t.eu) || (t.size && t.size.qty > 0) || exact(t.eu));
+  const out = list.map((t) => {
     const inStock = Boolean(t.size && t.size.qty > 0);
+    const r = exact(t.eu) || (inStock ? nearest(t.eu) : null);
     return {
       ...t,
       us: r ? r.us : '', ru: r ? (r.ru || String(Math.floor(t.eu) - 1)) : (Number.isFinite(t.eu) ? String(Math.floor(t.eu) - 1) : ''), cm: r ? r.cm : '',
@@ -51,4 +75,4 @@ const preSize = (m, row) => ({
   qty: PRE_QTY, price: m.price, order: sizeOrder(row.size), preorder: true,
 });
 
-module.exports = { grid, chartOfModel, preorderable, preSize, PRE_QTY };
+module.exports = { grid, chartOfModel, chartForFilter, convert, preorderable, preSize, PRE_QTY };

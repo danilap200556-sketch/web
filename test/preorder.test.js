@@ -33,6 +33,17 @@ test('сетка размеров: размеры модели и вся сет�
   assert.equal(grid({ ...m, brand: 'Puma', fullName: 'Puma Speedcat' }, { pre }).tiles.find((x) => x.key === '42').pre, true, 'но раскупленный размер - под заказ');
 });
 
+test('сетка размеров: размер не из сетки бренда - без остатка не показывается, в наличии - US / см ближайшего', () => {
+  const m = { key: 'AF1', brand: 'Nike', fullName: 'Кроссовки Nike Air Force 1', dept: 'shoes', price: 11990, hidden: false,
+    sizes: [{ id: 1, size: '39.5', label: '39.5', qty: 0 }, { id: 2, size: '40.5', label: '40.5', qty: 1 }, { id: 3, size: '43.5', label: '43.5', qty: 2 }] };
+  const g = grid(m, { pre: { enabled: true } });
+  const t = (k) => g.tiles.find((x) => x.key === k);
+  assert.equal(t('39.5'), undefined, 'у Nike нет 39.5: раскупленный - не показывается и не под заказ');
+  assert.deepEqual([t('40.5').us, t('40.5').cm], ['7.5', '25.5'], 'размер из сетки');
+  assert.deepEqual([t('43.5').us, t('43.5').cm, t('43.5').inStock], ['10', '28', true], '43.5 в наличии: между 43 и 44 - больший');
+  assert.ok(g.tiles.every((x) => !x.inStock || x.us), 'у всех размеров в наличии есть US');
+});
+
 test.describe('обувь под заказ на сайте', () => {
   let shop, owner, ids;
   const ip = (() => { let n = 0; return () => ({ headers: { 'x-forwarded-for': `10.7.0.${++n}` } }); })();
@@ -67,6 +78,20 @@ test.describe('обувь под заказ на сайте', () => {
     assert.match(page, /обычная доставка 25-35 дней или экспресс 7-14 дней \(\+3\s000\s₽\)/);
     assert.match(page, /name="mk" value="JI2003"/);
     assert.doesNotMatch((await client(shop.base).get('/p/hd-1')).text, /pre:/, 'одежда не под заказ');
+  });
+
+  test('каталог: фильтр «Размер» - только размеры в наличии, вкладки EU / US / RU / СМ по сетке бренда; при наведении - только наличие', async () => {
+    const page = (await client(shop.base).get('/catalog?dept=obuv')).text;
+    const filter = page.slice(page.indexOf('data-sizesys-scope'), page.indexOf('Таблица размеров', page.indexOf('data-sizesys-scope')));
+    assert.match(filter, />US<\/button>/);
+    assert.match(filter, /value="40.5"/);
+    assert.doesNotMatch(filter, /value="42"/, 'раскупленный 42 - не в фильтре');
+    assert.doesNotMatch(filter, /value="36"/, 'размер «под заказ» - не в фильтре');
+    assert.match(filter, /data-eu="40.5" data-us="7.5" data-ru="39" data-cm="25.5"/, 'без выбранного бренда - по сетке Nike');
+    const adidas = (await client(shop.base).get('/catalog?dept=obuv&brand=adidas')).text;
+    assert.match(adidas, /data-eu="40.5" data-us="7.5" data-ru="39" data-cm="25.1"/, 'выбран adidas - сетка adidas');
+    const quick = (page.match(/<span class="card__quick"[^]*?<\/span>/) || [''])[0];
+    assert.doesNotMatch(quick, />42</, 'при наведении на карточку - только размеры в наличии');
   });
 
   test('корзина: размер под заказ кладётся по цене модели и помечен; чужой размер и выключенная настройка - отказ', async () => {

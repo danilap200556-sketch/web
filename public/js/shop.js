@@ -205,6 +205,23 @@
     });
   }
 
+  /* ---------- Фильтр «Размер» в каталоге: EU / US / RU / см, как на карточке (выбор общий, запоминается) ---------- */
+  $$('[data-sizesys-scope]').forEach((scope) => {
+    const btns = $$('[data-size-sys]', scope);
+    if (!btns.length) return;
+    const note = $('[data-sizesys-note]', scope);
+    const setSys = (sys) => {
+      btns.forEach((b) => { const on = b.dataset.sizeSys === sys; b.classList.toggle('is-active', on); b.setAttribute('aria-selected', String(on)); });
+      $$('[data-sz]', scope).forEach((s) => { s.textContent = s.dataset[sys] || s.dataset.eu; });
+      if (note) note.hidden = sys === 'eu';
+      try { localStorage.setItem('sizeSys', sys); } catch (e) { /* без запоминания */ }
+    };
+    btns.forEach((b) => b.addEventListener('click', (e) => { e.preventDefault(); setSys(b.dataset.sizeSys); }));
+    let saved = 'eu';
+    try { saved = localStorage.getItem('sizeSys') || 'eu'; } catch (e) { /* по умолчанию EU */ }
+    if (saved !== 'eu' && btns.some((b) => b.dataset.sizeSys === saved)) setSys(saved);
+  });
+
   /* ---------- Таблица размеров обуви: окно с сеткой EU и соответствиями размеров других стран ---------- */
   const sheet = $('[data-sizesheet]');
   if (sheet) {

@@ -319,7 +319,7 @@ select:focus, .field input:focus, .field textarea:focus { border-color: var(--in
 .sizesys--sm .sizesys__b { padding: 6px 9px; font-size: 12px; }
 .sizesys__note { margin: -4px 0 10px; font-size: 12px; }
 .sizes--grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
-.sizes--grid .size span { display: grid; gap: 2px; min-width: 0; height: auto; padding: 9px 6px; text-align: center; white-space: normal; }
+.sizes--grid .size span, .sizes--pdp.sizes--grid .size span { display: grid; gap: 2px; min-width: 0; height: auto; min-height: 52px; padding: 9px 4px; text-align: center; white-space: normal; align-content: center; }
 .sizes--grid .size b { font-size: 15.5px; }
 .sizes--grid .size small { font-size: 9.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
 .sizes--grid .size input:checked + span small { color: rgba(255,255,255,.8); }
@@ -641,4 +641,11 @@ html.nav-open { overflow: hidden; }
   .paybox__how .btn { width: 100%; justify-content: center; }
   .reqs__row { grid-template-columns: minmax(0, 1fr) auto; }
   .reqs dt { grid-column: 1 / -1; }
+}
+
+/* Сетка размеров на телефоне: высота плитки по содержимому (старое правило высоты 48 px обрезало подпись «в наличии») */
+@media (max-width: 720px) {
+  .sizes--pdp.sizes--grid .size span { height: auto; min-height: 50px; padding: 8px 3px; }
+  .sizes--grid { grid-template-columns: repeat(auto-fill, minmax(72px, 1fr)); gap: 6px; }
+  .sizes--grid .size small { font-size: 8.5px; letter-spacing: .05em; }
 }

@@ -311,6 +311,28 @@ select:focus, .field input:focus, .field textarea:focus { border-color: var(--in
 .stockline.is-in::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: currentColor; margin-right: 7px; vertical-align: 1px; }
 .buy__sizes-head { display: flex; justify-content: space-between; margin-bottom: 12px; font-size: 15px; }
 .sizes--pdp { margin-bottom: 22px; }
+/* Обувь: вся сетка бренда - в наличии и под заказ */
+.sizesys { display: flex; gap: 4px; margin: 0 0 12px; border-bottom: 1px solid var(--line); }
+.sizesys__b { border: 0; background: none; padding: 8px 12px; font: inherit; font-size: 13px; font-weight: 650; letter-spacing: .04em; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; cursor: pointer; }
+.sizesys__b.is-active { color: var(--ink); border-bottom-color: var(--ink); }
+.sizes--grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+.sizes--grid .size span { display: grid; gap: 2px; min-width: 0; height: auto; padding: 9px 6px; text-align: center; white-space: normal; }
+.sizes--grid .size b { font-size: 15.5px; }
+.sizes--grid .size small { font-size: 11px; font-weight: 500; color: var(--muted); }
+.sizes--grid .size input:checked + span small { color: rgba(255,255,255,.8); }
+/* В наличии: чёрная рамка и чёрная подпись «в наличии» */
+.sizes--grid .size:not(.is-pre):not(.is-off) span { border-color: var(--ink); }
+.sizes--grid .size:not(.is-pre):not(.is-off) small { color: var(--ink); font-weight: 600; }
+.sizes--grid .size:not(.is-pre):not(.is-off) input:checked + span small { color: #fff; }
+.sizes--grid .size.is-pre span { border-style: dashed; background: color-mix(in srgb, var(--line) 25%, var(--surface)); }
+.sizes--grid .size.is-pre input:checked + span { background: var(--ink); border-style: solid; }
+.prenote { display: flex; gap: 8px; align-items: flex-start; margin: -8px 0 16px; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--line) 35%, transparent); font-size: 13.5px; }
+.prenote svg { width: 18px; height: 18px; flex: none; margin-top: 1px; }
+.stockline.is-pre { color: var(--ink); }
+.preorder { color: var(--muted); }
+.preopt { display: grid; gap: 10px; margin-bottom: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.preopt p { margin: 0; }
+
 .sizes--pdp .size span { min-width: 58px; height: 52px; font-size: 16px; }
 .perks { list-style: none; padding: 0; margin: 28px 0; display: grid; gap: 12px; }
 .perks li { display: flex; gap: 14px; align-items: center; font-size: 15px; color: var(--ink-2); }

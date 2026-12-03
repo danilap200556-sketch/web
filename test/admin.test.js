@@ -121,7 +121,7 @@ test('сводка, заказы, клиенты и посещаемость о�
 test('смена статуса пишется в историю; отмена возвращает товар в продажу', async () => {
   const { c, csrf } = await adminLogin(shop.base, 'manager1', 'pass-12345');
   // пара в резерве заказа
-  assert.match((await client(shop.base).get('/p/ad-1')).text, /Нет в наличии/);
+  assert.match((await client(shop.base).get('/p/ad-1')).text, /class="stockline[^"]*">(Нет в наличии|Под заказ)</, 'в наличии ничего нет');
   let r = await c.post(`/admin/orders/${orderId}/status`, { _csrf: csrf, status: 'confirmed', note: 'Позвонили' });
   assert.equal(r.status, 302);
   let ev = (await shop.db.query('SELECT text, admin_name FROM webshop.order_events WHERE order_id = $1 ORDER BY id DESC LIMIT 1', [orderId])).rows[0];
@@ -133,7 +133,7 @@ test('смена статуса пишется в историю; отмена �
   r = await c.post(`/admin/orders/${orderId}/status`, { _csrf: csrf, status: 'cancelled' });
   assert.match((await client(shop.base).get('/p/ad-1')).text, /В наличии/, 'после отмены пара снова продаётся');
   await c.post(`/admin/orders/${orderId}/status`, { _csrf: csrf, status: 'new' });
-  assert.match((await client(shop.base).get('/p/ad-1')).text, /Нет в наличии/, 'вернули в работу - снова в резерве');
+  assert.match((await client(shop.base).get('/p/ad-1')).text, /class="stockline[^"]*">(Нет в наличии|Под заказ)</, 'вернули в работу - снова в резерве');
 
   await c.post(`/admin/orders/${orderId}/track`, { _csrf: csrf, track: 'CD123456' });
   assert.equal((await shop.db.query('SELECT track_number FROM webshop.orders WHERE id = $1', [orderId])).rows[0].track_number, 'CD123456');

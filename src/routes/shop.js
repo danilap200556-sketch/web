@@ -7,6 +7,7 @@ const { SEASONS, heroFor, seasonPicks } = require('../seasons');
 const { card, pagination, photoUrl, countLabel, priceBlock, favBtn, favSlugs, telegramUrl, mapBlock, SEASON_ICON } = require('../shopviews');
 const { socialList, renderText } = require('../site');
 const { guideBlock, guidePage, sizeGuideButton } = require('../sizecharts');
+const { grid } = require('../sizegrid');
 const { quote, PAY_METHODS } = require('../delivery');
 
 const SIZES_QUICK = ['36', '37', '38', '39', '40', '41', '42', '43', '44', '45', '46'];
@@ -476,6 +477,12 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
     const firstFree = m.sizes.find((s) => s.price && s.qty > 0);
     const photos = m.photos.slice(0, 8);
     const isExt = Boolean(m.ext); // электроника партнёра: один вариант без размеров
+    // Обувь: вся сетка бренда - в наличии и под заказ, с переключением EU / US / RU / см (src/sizegrid.js)
+    const st0 = ctx.settings || {};
+    const sg = !isExt && m.dept === 'shoes' ? grid(m, { chartsText: (st0.autopost || {}).charts, pre: st0.preorder }) : null;
+    const preOn = Boolean(sg && sg.tiles.some((t) => t.pre));
+    const pre = st0.preorder || {};
+    const preNote = `Под заказ: обычная доставка ${pre.normal || '25-35 дней'} или экспресс ${pre.express || '7-14 дней'}${Number(pre.expressFee) ? ` (+${rub(Number(pre.expressFee))})` : ''}. Цена та же, оплата заранее.`;
     const descr = isExt ? await partner.description(m.ext.id) : m.description;
     if (isExt) partner.refreshDetail(m.ext.id).catch(() => {}); // карточка у партнёра подгружается в фоне: фото станут чётче
     const jsonLd = {
@@ -501,18 +508,27 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
           <h1 class="buy__title">${m.model || m.title}</h1>
           ${m.colorway ? html`<p class="buy__color">${m.colorway}</p>` : ''}
           <p class="buy__price">${m.oldPrice ? html`<span class="price price--lg price--sale">${rub(m.price)}</span><s class="price-old price-old--lg">${rub(m.oldPrice)}</s><span class="chip chip--sale">−${m.discount}%</span>` : html`<span class="price price--lg">${m.priceMax > m.price && !firstFree ? 'от ' : ''}${rub(firstFree ? firstFree.price : m.price)}</span>`}
-            ${m.inStock ? html`<span class="stockline is-in">${isExt ? 'В наличии' : html`В наличии: ${availSizes.length} ${plural(availSizes.length, 'размер', 'размера', 'размеров')}`}</span>` : html`<span class="stockline">Нет в наличии</span>`}</p>
+            ${m.inStock ? html`<span class="stockline is-in">${isExt ? 'В наличии' : html`В наличии: ${availSizes.length} ${plural(availSizes.length, 'размер', 'размера', 'размеров')}`}</span>` : preOn ? html`<span class="stockline is-pre">Под заказ</span>` : html`<span class="stockline">Нет в наличии</span>`}</p>
           ${m.oldPrice && m.saleTo ? html`<p class="saleinfo">${icon('clock')} Скидка действует до ${m.saleTo.split('-').reverse().join('.')}</p>` : ''}
           <form class="buy__form" action="/cart/add" method="post" data-add-form>
             <input type="hidden" name="back" value="/p/${m.slug}">
-            ${isExt ? html`<input type="radio" name="pid" value="${m.sizes[0].id}" ${m.inStock ? raw('checked') : raw('disabled')} hidden data-size-label="" data-left="${m.sizes[0].qty}">` : html`<div class="buy__sizes-head"><b>Размер${m.sizes.some((s) => s.size && !isNaN(parseFloat(s.size))) ? ' (EU)' : ''}</b><span class="muted" data-size-hint>Выберите размер</span></div>
+            ${isExt ? html`<input type="radio" name="pid" value="${m.sizes[0].id}" ${m.inStock ? raw('checked') : raw('disabled')} hidden data-size-label="" data-left="${m.sizes[0].qty}">` : sg && sg.tiles.length ? html`<input type="hidden" name="mk" value="${m.key}">
+            <div class="buy__sizes-head"><b>Размер</b><span class="muted" data-size-hint>Выберите размер</span></div>
+            ${sg.chart ? html`<div class="sizesys" role="tablist" aria-label="Система размеров">${[['eu', 'EU'], ['us', 'US (муж.)'], ['ru', 'RU'], ['cm', 'СМ']].map(([k, t], i) => html`<button type="button" role="tab" class="sizesys__b${i ? '' : ' is-active'}" data-size-sys="${k}" aria-selected="${i ? 'false' : 'true'}">${t}</button>`)}</div>` : ''}
+            <div class="sizes sizes--pdp sizes--grid" role="radiogroup" aria-label="Размер">
+              ${sg.tiles.map((t) => html`<label class="size size--tile${t.inStock ? '' : t.pre ? ' is-pre' : ' is-off'}" title="${t.inStock ? (t.size.qty <= 2 ? 'Осталось ' + t.size.qty + ' шт.' : 'В наличии') : t.pre ? 'Под заказ' : 'Нет в наличии'}">
+                <input type="radio" name="pid" value="${t.inStock ? t.size.id : t.pre ? `pre:${t.key}` : (t.size ? t.size.id : '')}" ${t.inStock || t.pre ? '' : raw('disabled')} data-size-label="${t.label}" data-left="${t.inStock ? t.size.qty : 0}" data-pre="${t.pre ? 1 : 0}" required>
+                <span><b data-sz data-eu="${t.label}" data-us="${t.us}" data-ru="${t.ru}" data-cm="${t.cm}">${t.label}</b><small>${t.inStock ? 'в наличии' : t.pre ? 'под заказ' : 'нет'}</small></span></label>`)}
+            </div>
+            ${preOn ? html`<p class="prenote" data-pre-note hidden>${icon('clock')} ${preNote}</p>` : ''}
+            <div class="buy__sizeguide">${sizeGuideButton()}</div>` : html`<div class="buy__sizes-head"><b>Размер${m.sizes.some((s) => s.size && !isNaN(parseFloat(s.size))) ? ' (EU)' : ''}</b><span class="muted" data-size-hint>Выберите размер</span></div>
             <div class="sizes sizes--pdp" role="radiogroup" aria-label="Размер">
               ${m.sizes.map((s) => html`<label class="size${s.qty > 0 ? '' : ' is-off'}" title="${s.qty > 0 ? (s.qty <= 2 ? 'Осталось ' + s.qty + ' шт.' : 'В наличии') : 'Нет в наличии'}">
                 <input type="radio" name="pid" value="${s.id}" ${s.qty > 0 ? '' : raw('disabled')} data-size-label="${s.label}" data-left="${s.qty}" required><span>${s.label}</span></label>`)}
             </div>
             ${m.dept === 'shoes' ? html`<div class="buy__sizeguide">${sizeGuideButton()}</div>` : ''}`}
             <div class="buy__row">
-              <button class="btn btn--lg btn--block" type="submit" ${m.inStock ? '' : raw('disabled')} data-add-btn>${m.inStock ? html`${icon('bag')} Добавить в корзину` : 'Нет в наличии'}</button>
+              <button class="btn btn--lg btn--block" type="submit" ${m.inStock || preOn ? '' : raw('disabled')} data-add-btn>${m.inStock || preOn ? html`${icon('bag')} Добавить в корзину` : 'Нет в наличии'}</button>
               ${favBtn(m, favSlugs(req).includes(m.slug), 'fav fav--lg')}
             </div>
           </form>

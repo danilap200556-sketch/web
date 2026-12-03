@@ -120,15 +120,17 @@ module.exports = function mount({ db, auth, render, fmt, chip, router, catalog, 
 
           <section class="card">
             <header class="card__h"><h2>Состав заказа</h2></header>
+            ${o.preorder ? html`<p class="alert">В заказе есть пары под заказ (${o.preorder}): их нет на складе, закажите у поставщика. Заказ оплачивается заранее.</p>` : ''}
             ${o.items.some((i) => isExtPid(i.product_id)) ? html`<p class="alert">В заказе есть товары партнёра (${[...new Set(o.items.filter((i) => isExtPid(i.product_id)).map((i) => String(i.sku).split(':')[0]))].map((k) => (partner.get && partner.get(k) ? partner.get(k).name : k)).join(', ')}): со склада они не списываются, их нужно заказать у партнёра.
               ${o.items.filter((i) => isExtPid(i.product_id)).map((i) => html`<br><a href="${(partner.bases || {})[String(i.sku).split(':')[0]] || partner.base}/${String(i.sku).replace(/^[^:]+:/, '')}" target="_blank" rel="noopener">${i.title}</a>`)}</p>` : ''}
             <div class="tablewrap"><table class="table"><thead><tr><th>Товар</th><th>Размер</th><th class="num">Цена</th><th class="num">Кол-во</th><th class="num">Сумма</th></tr></thead><tbody>
-              ${o.items.map((i) => html`<tr><td><div class="prod">${i.photo_id ? html`<img src="${photoUrl(i.photo_id, 360)}" alt="" width="44" height="44" loading="lazy">` : html`<span class="toplist__ph"></span>`}<div><b>${i.title}</b>${isExtPid(i.product_id) ? html` <span class="chip chip--amber">партнёр</span>` : ''}<small class="muted">${i.type} · арт. ${i.sku}</small></div></div></td>
+              ${o.items.map((i) => html`<tr><td><div class="prod">${i.photo_id ? html`<img src="${photoUrl(i.photo_id, 360)}" alt="" width="44" height="44" loading="lazy">` : html`<span class="toplist__ph"></span>`}<div><b>${i.title}</b>${isExtPid(i.product_id) ? html` <span class="chip chip--amber">партнёр</span>` : ''}${i.preorder ? html` <span class="chip chip--blue">под заказ</span>` : ''}<small class="muted">${i.type} · арт. ${i.sku}</small></div></div></td>
                 <td>${i.size}</td><td class="num">${rub(i.price)}</td><td class="num">${i.qty}</td><td class="num"><b>${rub(Number(i.price) * i.qty)}</b></td></tr>`)}
             </tbody><tfoot>
               <tr><td colspan="4" class="num muted">Товары</td><td class="num">${rub(o.subtotal)}</td></tr>
               ${Number(o.discount) > 0 ? html`<tr><td colspan="4" class="num muted">${o.discount_note}</td><td class="num">−${rub(o.discount)}</td></tr>` : ''}
               <tr><td colspan="4" class="num muted">${o.delivery_title}</td><td class="num">${Number(o.delivery_cost) ? rub(o.delivery_cost) : 'бесплатно'}</td></tr>
+              ${o.preorder ? html`<tr><td colspan="4" class="num muted">Под заказ: ${o.preorder}</td><td class="num">${Number(o.preorder_fee) ? rub(o.preorder_fee) : 'без доплаты'}</td></tr>` : ''}
               <tr class="tot"><td colspan="4" class="num">Итого</td><td class="num">${rub(o.total)}</td></tr></tfoot></table></div>
           </section>
 

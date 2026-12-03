@@ -24,7 +24,7 @@ async function soldMap(db, pids = null) {
   const { rows } = await db.query(
     `SELECT oi.product_id, SUM(oi.qty)::int AS q
        FROM webshop.order_items oi JOIN webshop.orders o ON o.id = oi.order_id
-      WHERE oi.product_id >= $1 AND o.status <> ALL($2::text[]) ${pids ? 'AND oi.product_id = ANY($3)' : ''}
+      WHERE oi.product_id >= $1 AND oi.product_id < 2000000000 AND o.status <> ALL($2::text[]) ${pids ? 'AND oi.product_id = ANY($3)' : ''}
       GROUP BY oi.product_id`, pids ? [OWN_BASE, SOLD_STATUSES_OFF, pids] : [OWN_BASE, SOLD_STATUSES_OFF]);
   return new Map(rows.map((r) => [Number(r.product_id), r.q]));
 }

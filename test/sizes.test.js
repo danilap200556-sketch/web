@@ -7,6 +7,8 @@ test.describe('размеры на сайте: только цифры и бук
   let shop;
   test.before(async () => {
     shop = await startShop('sizes');
+    // здесь проверяются подписи размеров; вся сетка бренда «под заказ» - в test/preorder.test.js
+    await shop.services.settings.set({ preorder: { ...shop.services.settings.defaults.preorder, enabled: false } });
     const name = 'Кроссовки Nike Sizes «Test»';
     for (const [sku, qty] of [['SZ-1_41', 2], ['SZ-1_42', 1], ['SZ-1_42(б/к)', 4], ['SZ-1_43 (1 кроссовок)', 1], ['SZ-1_44(D)', 2], ['SZ-1_45(Брак)', 1]]) await addProduct(shop.db, { sku, name, price: 9990, qty });
     await addProduct(shop.db, { sku: 'SZ-2_40(б/к)', name: 'Кроссовки Nike OnlyNoted «Test»', price: 9990, qty: 1 }); // только вариант без коробки
@@ -21,7 +23,7 @@ test.describe('размеры на сайте: только цифры и бук
     const pdp = (await c.get('/p/sz-1')).text;
     assert.deepEqual(sizesOf(pdp), ['41', '42', '44']);
     assert.doesNotMatch(pdp, /без коробки|один кроссовок|Брак|·\s*D/);
-    assert.match(pdp, /<span>44<\/span>/, 'ширина D обычная: размер 44 есть');
+    assert.match(pdp, />44<\/(span|b)>/, 'ширина D обычная: размер 44 есть');
     assert.equal((await c.get('/p/sz-2')).status, 404, 'модель, где только вариант без коробки, не показывается');
     assert.match((await c.get('/p/sz-3')).text, /data-size-label="L\/XL"/, 'двойной размер одежды показывается целиком');
   });

@@ -152,11 +152,28 @@
   const addForm = $('[data-add-form]');
   if (addForm) {
     const hint = $('[data-size-hint]', addForm);
+    const preNote = $('[data-pre-note]', addForm);
     $$('input[name="pid"]', addForm).forEach((r) => r.addEventListener('change', () => {
+      const isPre = r.dataset.pre === '1';
+      if (preNote) preNote.hidden = !isPre;
       if (!hint) return;
       const left = parseInt(r.dataset.left, 10);
-      hint.textContent = 'Размер ' + r.dataset.sizeLabel + (left <= 2 ? ': осталось ' + left + ' шт.' : ': в наличии');
+      hint.style.color = '';
+      hint.textContent = 'Размер ' + r.dataset.sizeLabel + (isPre ? ': под заказ' : left <= 2 ? ': осталось ' + left + ' шт.' : ': в наличии');
     }));
+    // Системы размеров на плитках: EU / US / RU / см (выбор запоминается)
+    const sysBtns = $$('[data-size-sys]', addForm);
+    const setSys = (sys) => {
+      sysBtns.forEach((b) => { const on = b.dataset.sizeSys === sys; b.classList.toggle('is-active', on); b.setAttribute('aria-selected', String(on)); });
+      $$('[data-sz]', addForm).forEach((s) => { s.textContent = s.dataset[sys] || (s.dataset.eu + (sys === 'eu' ? '' : ' EU')); });
+      try { localStorage.setItem('sizeSys', sys); } catch (e) { /* без запоминания */ }
+    };
+    if (sysBtns.length) {
+      sysBtns.forEach((b) => b.addEventListener('click', () => setSys(b.dataset.sizeSys)));
+      let saved = 'eu';
+      try { saved = localStorage.getItem('sizeSys') || 'eu'; } catch (e) { /* по умолчанию EU */ }
+      if (saved !== 'eu' && sysBtns.some((b) => b.dataset.sizeSys === saved)) setSys(saved);
+    }
     addForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const picked = $('input[name="pid"]:checked', addForm);
@@ -168,7 +185,7 @@
       }
       btn.disabled = true;
       try {
-        const r = await fetch('/cart/add', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-fetch': '1', accept: 'application/json' }, body: new URLSearchParams({ pid: picked.value }) });
+        const r = await fetch('/cart/add', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-fetch': '1', accept: 'application/json' }, body: new URLSearchParams({ pid: picked.value, mk: ($('input[name="mk"]', addForm) || {}).value || '' }) });
         const data = await r.json();
         if (!data.ok) { const n = el('div'); n.appendChild(el('b', null, data.error || 'Не получилось добавить')); showToast(n, true); if (typeof data.count === 'number') setCount(data.count); return; }
         setCount(data.count);
@@ -357,7 +374,12 @@
       let price = free ? 0 : m.price + (door ? m.doorExtra : 0);
       if (useApi && api.quote && api.key === quoteKey(m)) price = api.quote.price;
       $('[data-sum-delivery]', co).textContent = price ? rub(price) : 'Бесплатно';
-      $('[data-sum-total]', co).textContent = rub(subtotal - discount + price);
+      // Под заказ: доплата за экспресс; оплата при получении недоступна
+      const preR = $('input[name="pre_speed"]:checked', co);
+      const preFee = preR ? parseFloat(preR.dataset.fee) || 0 : 0;
+      const preRow = $('[data-sum-pre]', co);
+      if (preRow) { preRow.hidden = !preFee; $('[data-sum-pre-row]', co).hidden = !preFee; }
+      $('[data-sum-total]', co).textContent = rub(subtotal - discount + price + preFee);
       // Город и ограничения курьера
       const list = String(m.cities || '').split(',').map(norm).filter(Boolean);
       const bad = list.length && cityIn.value.trim() && !list.includes(norm(cityIn.value));
@@ -365,7 +387,7 @@
       if (bad) cityHint.textContent = 'Этот способ работает только в: ' + m.cities + '. Выберите транспортную компанию для другого города.';
       // ТК - только предоплата
       const tc = m.kind === 'tc';
-      if (codRadio) codRadio.disabled = tc;
+      if (codRadio) codRadio.disabled = tc || Boolean($('input[name="pre_speed"]', co));
       payHint.hidden = !tc;
       if (tc && codRadio && codRadio.checked && prepayRadio()) prepayRadio().checked = true;
     }

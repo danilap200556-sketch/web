@@ -51,7 +51,7 @@ function price(catalog, items) {
     const ok = max > 0;
     const line = {
       pid: i.pid, model, size, requested: i.qty, qty: ok ? qty : 0, max, price: size.price, sum: ok ? qty * size.price : 0,
-      short: ok && qty < i.qty, out: !ok,
+      short: ok && qty < i.qty, out: !ok, preorder: Boolean(size.preorder),
     };
     if (ok) { subtotal += line.sum; count += qty; }
     lines.push(line);

@@ -118,7 +118,7 @@ test.describe('свои товары в админке и на витрине', 
     assert.match(page.text, /12\s990\s₽/);
     const radios = (page.text.match(/<input type="radio" name="pid"[^>]*>/g) || []).join('\n');
     assert.match(radios, new RegExp(`value="${OWN_BASE + sz[0].id}"\\s+data-size-label="41"`), 'размер 41 можно выбрать: ' + radios);
-    assert.match(radios, new RegExp(`value="${OWN_BASE + sz[2].id}"\\s+disabled[^>]*data-size-label="43"`), 'размера 43 нет в наличии: ' + radios);
+    assert.match(radios, /value="pre:43"[^>]*data-size-label="43"/, 'размера 43 нет в наличии - под заказ: ' + radios);
     assert.match(page.text, /Артикул: KS-AM90/);
     assert.match((await client(shop.base).get('/catalog')).text, /Air Max 90/);
     assert.match((await client(shop.base).get('/catalog?dept=obuv')).text, /Air Max 90/);

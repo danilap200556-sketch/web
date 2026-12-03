@@ -44,6 +44,7 @@ test('расписание: постов в день равномерно меж
   assert.deepEqual(slots({ perDay: 1, from: '12:30', to: '21:00' }), [750]);
   assert.deepEqual(slots({ perDay: 3, from: '09:00', to: '09:00' }), [540, 540, 540]);
   assert.deepEqual(slots({ times: ['21:00', '09:00', '13:15'], perDay: 5, from: '10:00', to: '21:00' }), [540, 795, 1260], 'точное время главнее');
+  assert.deepEqual(slots({ mode: 'even', times: ['09:00'], perDay: 3, from: '09:00', to: '21:00' }), [540, 900, 1260], 'режим «равномерно» - число постов в день');
 });
 
 test('размерная сетка для постов: по умолчанию - сетки сайта, своя сетка, свой бренд, ошибки', () => {
@@ -306,6 +307,19 @@ test.describe('автовыкладка', () => {
     assert.equal((await shop.services.settings.get()).autopost.charts, '[adidas: adidas]\n40.5;7.5;39;25', 'сетка с ошибкой не сохраняется');
     await owner.c.post('/admin/autopost', form({ charts: '[adidas: adidas]\n40.5;7.5;39;25', chartsReset: 'on' }));
     assert.equal((await shop.services.settings.get()).autopost.charts, '');
+    // Режим «равномерно»: число постов в день и промежуток; точное время при этом сохраняется прежним
+    await owner.c.post('/admin/autopost', form({ mode: 'even', perDay: '3', from: '09:00', to: '21:00', times: '' }));
+    let ev = (await shop.services.settings.get()).autopost;
+    assert.deepEqual([ev.mode, ev.perDay, ev.from, ev.to], ['even', 3, '09:00', '21:00']);
+    assert.deepEqual(ev.times, ['10:00', '12:45', '15:30', '18:15', '21:00']);
+    assert.match((await owner.c.get('/admin/autopost')).text, /<b>3<\/b> поста в день - 09:00, 15:00, 21:00/);
+    await owner.c.post('/admin/autopost', form({ mode: 'even', perDay: '0', from: '09:00', to: '21:00' }));
+    assert.equal((await shop.services.settings.get()).autopost.perDay, 3, 'неверное число постов не сохраняется');
+    await owner.c.post('/admin/autopost', form({ mode: 'even', perDay: '4', from: '21:00', to: '09:00' }));
+    assert.equal((await shop.services.settings.get()).autopost.perDay, 3, 'первый пост позже последнего - не сохраняется');
+    await owner.c.post('/admin/autopost', form({}));
+    ev = (await shop.services.settings.get()).autopost;
+    assert.deepEqual([ev.mode, ev.perDay], ['times', 5], 'снова точное время');
     // Свой знак: только PNG
     const upload = async (buf) => (await fetch(`${shop.base}/admin/autopost/watermark`, { method: 'POST', headers: { cookie: [...owner.c.jar].map(([k, v]) => `${k}=${v}`).join('; '), 'x-csrf-token': owner.csrf, 'content-type': 'image/png', accept: 'application/json' }, body: buf })).status;
     assert.equal(await upload(await sharp({ create: { width: 40, height: 20, channels: 4, background: '#000' } }).png().toBuffer()), 200);

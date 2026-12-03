@@ -36,12 +36,13 @@ function parseTimes(text) {
 }
 
 // Время публикаций за день (минуты от полуночи): точное время из настроек; если его нет - perDay штук от from до to
+// mode 'even' - perDay постов равномерно от from до to; иначе точное время (times)
 function slots(st) {
-  if (Array.isArray(st.times) && st.times.length) {
+  if (st.mode !== 'even' && Array.isArray(st.times) && st.times.length) {
     const t = [...new Set(st.times.map(hm).filter((x) => x !== null))].sort((a, b) => a - b);
     if (t.length) return t;
   }
-  const n = Math.max(1, Math.min(24, Number(st.perDay) || 1));
+  const n = Math.max(1, Math.min(48, Number(st.perDay) || 1));
   const a = hm(st.from) ?? 600;
   const b = Math.max(a, hm(st.to) ?? a);
   if (n === 1) return [a];

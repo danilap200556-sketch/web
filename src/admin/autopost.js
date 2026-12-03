@@ -4,7 +4,8 @@ const express = require('express');
 const sharp = require('sharp');
 const { html, raw } = require('../html');
 const { DEPARTMENTS } = require('../model');
-const { rub, num } = require('../util');
+const { rub, num, clampInt } = require('../util');
+const { photoUrl } = require('../shopviews');
 
 const MAX_MARK = 5 * 1024 * 1024;
 const HELP = [['{название}', 'название товара (как на карточке, без типа), ссылкой на товар на сайте'], ['{полное_название}', 'название с типом («Кроссовки …»), тоже ссылкой'], ['{тип}', 'тип товара'], ['{артикул}', 'артикул'], ['{бренд}', 'бренд'],
@@ -21,7 +22,10 @@ module.exports = function mount({ db, auth, render, router, settings, autopost, 
     try {
       const st = await autopost.conf();
       await catalog.ensure();
-      const q = autopost.enabled() ? await autopost.queue({ limit: 10 }) : [];
+      const all = await autopost.queue({ limit: 100000 });
+      const shown = clampInt(req.query.n, 50, 100000, 50);
+      const q = all.slice(0, shown);
+      const eta = await autopost.upcoming(q.length);
       const recent = await autopost.recent(15);
       const today = await autopost.postedToday();
       const times = autopost.slots(st).map(autopost.fmtHm);
@@ -43,6 +47,39 @@ module.exports = function mount({ db, auth, render, router, settings, autopost, 
         <p>${!autopost.enabled() ? chip('chip--amber', 'не задан токен бота') : st.enabled && chat ? chip('chip--green', `включено: ${st.perDay} в день, сегодня выложено ${today}`) : chip('chip--gray', 'выключено')}
           ${autopost.enabled() ? html`<span class="muted">Публикует ${autopost.ownToken ? 'бот из AUTOPOST_BOT_TOKEN' : 'бот сайта (TELEGRAM_BOT_TOKEN)'}${autopost.viaRelay ? ', через посредника (AUTOPOST_API_URL)' : ''}.</span>` : ''}</p>
         ${!autopost.enabled() ? html`<p class="hint">Чтобы публиковать, на сервере в файле <code>.env</code> нужен токен бота: <code>AUTOPOST_BOT_TOKEN=...</code> (ваш бот автопостинга) или <code>TELEGRAM_BOT_TOKEN</code> (бот сайта). После правки пересоберите сайт.</p>` : ''}
+      </section>
+      <section class="card card--pad">
+        <h2>Очередь постов</h2>
+        <p class="muted">Посты, которые выйдут в канал, по порядку и с примерным временем${st.enabled ? '' : ' (время появится, когда включите выкладку по расписанию)'}. Текст товара соберётся в момент публикации из свежих остатков и цен.
+          Новые подходящие товары встают в конец сами, проданные уходят из очереди. В очереди: <b>${num(all.length)}</b>.</p>
+        ${q.length ? html`<form method="post" action="/admin/autopost/queue" class="aq">${req.adminCsrf}<input type="hidden" name="n" value="${shown}">
+          <div class="filters aq__bar">
+            <button class="btn btn--sm" type="submit" name="do" value="remove-selected">Убрать выбранные</button>
+            <button class="btn btn--sm" type="submit" name="do" value="shuffle">🔀 Перемешать</button>
+          </div>
+          <ol class="aq__list">${q.map((x, i) => {
+            const m = x.m;
+            const n = Math.min(m.photos.length, st.photos);
+            const sizes = m.sizes.filter((z) => z.qty > 0 && z.size).map((z) => z.label);
+            const k = m.key;
+            return html`<li class="aq__row">
+              <input type="checkbox" name="sel" value="${k}" aria-label="Выбрать">
+              <div class="aq__ph">${m.photos.slice(0, Math.min(4, n)).map((id) => html`<img src="${photoUrl(id, 360)}" alt="" width="56" height="56" loading="lazy">`)}${n > 4 ? html`<span>+${n - 4}</span>` : ''}</div>
+              <div class="aq__info"><small class="muted"><b>${i + 1}.</b> ${[autopost.articleOf(m) ? `арт. ${autopost.articleOf(m)}` : '', sizes.length ? html`размеры сейчас: <b>${sizes.join(', ')}</b>` : '', `${n} фото`].filter(Boolean).map((x, j) => html`${j ? ' · ' : ''}${x}`)}${eta[i] ? html` · 🕐 <b>${eta[i]}</b>` : ''}</small>
+                <span>${m.dept === 'shoes' ? '👟 ' : ''}<b>${m.title || m.fullName}</b> <span class="muted">· ${rub(m.price)} · ${x.caption ? 'свой текст' : 'текст по шаблону'}${x.lastAt ? ` · выкладывался ${fmt.date(new Date(x.lastAt))}` : ''}</span></span></div>
+              <div class="aq__btns">
+                <button class="iconbtn" type="submit" name="do" value="top|${k}" title="В начало очереди">⤒</button>
+                <button class="iconbtn" type="submit" name="do" value="up|${k}" title="Выше">↑</button>
+                <button class="iconbtn" type="submit" name="do" value="down|${k}" title="Ниже">↓</button>
+                <button class="iconbtn" type="submit" name="do" value="bottom|${k}" title="В конец очереди">⤓</button>
+                <a class="iconbtn" href="/admin/autopost/item?key=${encodeURIComponent(k)}" title="Текст поста">✏️</a>
+                <button class="iconbtn" type="submit" name="do" value="post|${k}" title="Опубликовать сейчас" ${autopost.enabled() && chat ? '' : 'disabled'}>🚀</button>
+                <button class="iconbtn" type="submit" name="do" value="remove|${k}" title="Убрать из очереди">🗑</button>
+              </div></li>`;
+          })}</ol>
+          ${all.length > q.length ? html`<p><a class="btn btn--ghost btn--sm" href="/admin/autopost?n=${shown + 100}">Показать ещё (${num(all.length - q.length)})</a></p>` : ''}
+        </form>`
+          : html`<p class="empty-note">Очередь пуста: под фильтры не подходит ни один товар в наличии с фото или всё уже выложено недавно.</p>`}
       </section>
       <form method="post" action="/admin/autopost" class="card card--pad">${req.adminCsrf}
         <h2>Расписание</h2>
@@ -108,11 +145,6 @@ module.exports = function mount({ db, auth, render, router, settings, autopost, 
           <form method="post" action="/admin/autopost/now">${req.adminCsrf}<button class="btn btn--primary" type="submit" ${autopost.enabled() && chat ? '' : 'disabled'}>Опубликовать следующий сейчас</button></form>
           <span class="muted">Ручной пост не уменьшает число постов по расписанию.</span>
         </div>
-      </section>
-      <section class="card card--pad">
-        <h2>Следующие в очереди</h2>
-        ${q.length ? html`<ol class="muted">${q.map((x) => html`<li>${x.m.fullName || x.m.title} · ${rub(x.m.price)} ${x.lastAt ? html`· выкладывался ${fmt.date(new Date(x.lastAt))}` : html`· ещё не выкладывался`}</li>`)}</ol>`
-          : html`<p class="empty-note">${autopost.enabled() ? 'Выкладывать нечего: под фильтры не подходит ни один товар или всё уже выложено недавно.' : 'Появится, когда будет задан токен бота.'}</p>`}
       </section>
       <section class="card card--pad">
         <h2>Последние публикации</h2>
@@ -203,6 +235,67 @@ module.exports = function mount({ db, auth, render, router, settings, autopost, 
       const r = await autopost.check((await autopost.conf()).channel);
       res.flash(r.ok ? 'ok' : 'err', r.ok ? `Всё в порядке: бот @${r.bot} может публиковать в «${r.title}»` : `Не получилось: ${r.error}`);
       res.redirect('/admin/autopost');
+    } catch (e) { next(e); }
+  });
+
+  // Действия с очередью: ⤒ ↑ ↓ ⤓, опубликовать, убрать, убрать выбранные, перемешать
+  router.post('/autopost/queue', auth.require('autopost'), async (req, res, next) => {
+    try {
+      const raw = String(req.body.do || '');
+      const i = raw.indexOf('|');
+      const act = i < 0 ? raw : raw.slice(0, i);
+      const key = i < 0 ? '' : raw.slice(i + 1).slice(0, 300);
+      const back = `/admin/autopost${req.body.n && req.body.n !== '50' ? `?n=${clampInt(req.body.n, 50, 100000, 50)}` : ''}`;
+      if (['top', 'up', 'down', 'bottom'].includes(act)) await autopost.move(key, act);
+      else if (act === 'remove') { await autopost.remove([key]); res.flash('ok', 'Товар убран из очереди: он вернётся не раньше чем через срок повтора'); }
+      else if (act === 'remove-selected') {
+        const keys = [].concat(req.body.sel || []).map(String).slice(0, 1000);
+        await autopost.remove(keys);
+        res.flash(keys.length ? 'ok' : 'err', keys.length ? `Убрано из очереди: ${keys.length}` : 'Отметьте посты галочками');
+      } else if (act === 'shuffle') { await autopost.shuffle(); res.flash('ok', 'Очередь перемешана'); }
+      else if (act === 'post') {
+        const r = await autopost.postKey(key);
+        res.flash(r.ok ? 'ok' : 'err', r.ok ? 'Опубликовано в канале' : `Не опубликовано: ${r.error}`);
+      }
+      res.redirect(back);
+    } catch (e) { next(e); }
+  });
+
+  // Свой текст поста для одного товара из очереди
+  router.get('/autopost/item', auth.require('autopost'), async (req, res, next) => {
+    try {
+      const key = String(req.query.key || '').slice(0, 300);
+      const st = await autopost.conf();
+      const item = (await autopost.queue({ limit: 100000 })).find((x) => x.m.key === key);
+      if (!item) { res.flash('err', 'Товара уже нет в очереди'); return res.redirect('/admin/autopost'); }
+      const m = item.m;
+      const tpl = item.caption || (m.sizes.some((z) => z.qty > 0 && z.size) ? st.template : st.templateOne);
+      const body = html`<section class="card card--pad">
+        <h2>${m.title || m.fullName}</h2>
+        <div class="aptpl">
+          <form method="post" action="/admin/autopost/item" class="mform__grid">${req.adminCsrf}<input type="hidden" name="key" value="${m.key}">
+            <label class="field field--wide">Текст поста для этого товара <span class="muted">(подстановки те же, что в шаблоне: {название}, {артикул}, {размеры}, {цена}...)</span>
+              <textarea name="caption" rows="12" maxlength="2000">${tpl}</textarea></label>
+            <div class="mform__foot">
+              <button class="btn btn--ghost" type="submit" name="reset" value="1">Вернуть общий шаблон</button>
+              <button class="btn btn--primary" type="submit">Сохранить</button></div>
+            <p class="muted field--wide">${item.caption ? 'Сейчас у товара свой текст.' : 'Сейчас у товара общий шаблон; сохраните, чтобы задать свой.'} Размеры и цена подставятся в момент публикации.</p>
+          </form>
+          <div class="appreview"><div class="apost"><img src="/admin/autopost/preview.jpg?key=${encodeURIComponent(m.key)}" alt="" width="220" height="220">
+            <p>${previewHtml(autopost.captionWith(m, st, item.caption))}</p></div></div>
+        </div></section>`;
+      await render(req, res, 'autopost', { title: 'Текст поста', body, wide: true, actions: html`<a class="btn btn--ghost btn--sm" href="/admin/autopost">К очереди</a>` });
+    } catch (e) { next(e); }
+  });
+
+  router.post('/autopost/item', auth.require('autopost'), async (req, res, next) => {
+    try {
+      const key = String(req.body.key || '').slice(0, 300);
+      const text = req.body.reset === '1' ? '' : String(req.body.caption || '').replace(/\r/g, '').trim();
+      if (text && !/\{(полное_)?название\}/.test(text)) { res.flash('err', 'В тексте нужна подстановка {название}: это ссылка на товар'); return res.redirect(`/admin/autopost/item?key=${encodeURIComponent(key)}`); }
+      await autopost.setCaption(key, text);
+      res.flash('ok', text ? 'Свой текст сохранён' : 'Снова общий шаблон');
+      res.redirect(`/admin/autopost/item?key=${encodeURIComponent(key)}`);
     } catch (e) { next(e); }
   });
 

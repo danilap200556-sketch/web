@@ -371,6 +371,14 @@ const SCHEMA = [
      name TEXT PRIMARY KEY,
      data BYTEA NOT NULL,
      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,  // Очередь автовыкладки: порядок можно менять в админке (⤒ ↑ ↓ ⤓, перемешать), свой текст поста (caption - шаблон только для этого товара),
+  // убранный из очереди товар (removed_at) не возвращается до срока повтора. Новые подходящие товары встают в конец сами.
+  `CREATE TABLE IF NOT EXISTS webshop.autopost_queue (
+     model_key TEXT PRIMARY KEY,
+     position DOUBLE PRECISION NOT NULL,
+     caption TEXT NOT NULL DEFAULT '',
+     removed_at TIMESTAMPTZ,
+     added_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
    )`,
 ];
 

@@ -89,7 +89,8 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
   const hasSizes = (m) => m.sizes.some((s) => s.qty > 0 && s.size);
 
   // Текст поста по шаблону (HTML Telegram). Строка с пустой подстановкой убирается целиком.
-  function caption(m, st) {
+  // own - свой текст (шаблон) для этого товара из очереди; пусто - общий шаблон
+  function caption(m, st, own = '') {
     const sizes = [...new Set(m.sizes.filter((s) => s.qty > 0 && s.size).map((s) => sizeLine(m, s, st)))];
     const vals = {
       '{название}': `<a href="${esc(linkOf(m))}">${esc(m.title || m.fullName)}</a>`,
@@ -103,7 +104,7 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
       '{старая_цена}': m.oldPrice > m.price ? String(Math.round(m.oldPrice)) : '',
       '{скидка}': m.oldPrice > m.price && m.discount ? `−${m.discount}%` : '',
     };
-    const tpl = String((hasSizes(m) ? st.template : st.templateOne) || st.template || '{название}');
+    const tpl = String(own || (hasSizes(m) ? st.template : st.templateOne) || st.template || '{название}');
     const lines = tpl.replace(/\r/g, '').split('\n').filter((line) => !Object.keys(vals).some((k) => line.includes(k) && !vals[k]));
     return lines.join('\n').replace(/\{[а-я_]+\}/g, (k) => (k in vals ? vals[k] : k)).replace(/\n{3,}/g, '\n\n').trim();
   }
@@ -118,9 +119,8 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
     return true;
   }
 
-  // Очередь: модели, которые можно выложить, в порядке выкладки. anyAge - без ограничения «повторять не раньше чем через»
-  // (ручная публикация, когда новых нет). Возвращает [{ m, lastAt }].
-  async function queue(st, { limit = 50, anyAge = false } = {}) {
+  // Кандидаты в автоматическом порядке: сначала ни разу не выложенные (новые первыми), потом выложенные давно (самые давние первыми)
+  async function candidates(st, { anyAge = false } = {}) {
     await catalog.ensure();
     const list = (catalog.models || []).filter((m) => m.inStock && m.photos.length && m.price > 0 && matches(m, st));
     const { rows } = await db.query('SELECT model_key, MAX(posted_at) AS at FROM webshop.autopost_log WHERE ok GROUP BY model_key');
@@ -129,7 +129,76 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
     const t = now().getTime();
     const fresh = list.filter((m) => !last.has(m.key)).sort((a, b) => b.createdAt - a.createdAt);
     const again = list.filter((m) => last.has(m.key) && t - last.get(m.key) >= repeatMs).sort((a, b) => last.get(a.key) - last.get(b.key));
-    return [...fresh, ...again].slice(0, limit).map((m) => ({ m, lastAt: last.get(m.key) || 0 }));
+    return { list: [...fresh, ...again], last, repeatMs, t };
+  }
+
+  // Очередь в базе (webshop.autopost_queue) приводится к каталогу: проданное и не подходящее под фильтры уходит,
+  // новое подходящее встаёт в конец; убранное вручную ждёт срока повтора
+  async function sync(st) {
+    const { list, last, repeatMs, t } = await candidates(st);
+    const ok = new Set(list.map((m) => m.key));
+    const { rows } = await db.query('SELECT model_key, position, removed_at FROM webshop.autopost_queue');
+    const drop = rows.filter((r) => (r.removed_at ? t - new Date(r.removed_at).getTime() >= repeatMs : !ok.has(r.model_key))).map((r) => r.model_key);
+    if (drop.length) await db.query('DELETE FROM webshop.autopost_queue WHERE model_key = ANY($1)', [drop]);
+    const have = new Set(rows.filter((r) => !drop.includes(r.model_key)).map((r) => r.model_key));
+    const add = list.filter((m) => !have.has(m.key));
+    if (add.length) {
+      let pos = rows.filter((r) => !drop.includes(r.model_key)).reduce((a, r) => Math.max(a, Number(r.position)), 0);
+      await db.query(
+        `INSERT INTO webshop.autopost_queue (model_key, position) SELECT k, p FROM unnest($1::text[], $2::float8[]) AS x(k, p)
+         ON CONFLICT (model_key) DO NOTHING`, [add.map((m) => m.key), add.map(() => ++pos)]);
+    }
+    return last;
+  }
+
+  // Очередь: [{ m, lastAt, caption }] по порядку. anyAge - если очередь пуста, самые давно выложенные (ручная публикация).
+  async function queue(st, { limit = 50, anyAge = false } = {}) {
+    const last = await sync(st);
+    const { rows } = await db.query('SELECT model_key, caption FROM webshop.autopost_queue WHERE removed_at IS NULL ORDER BY position, added_at, model_key');
+    const out = [];
+    for (const r of rows) {
+      const m = catalog.byKey && catalog.byKey.get(r.model_key);
+      if (m) out.push({ m, lastAt: last.get(m.key) || 0, caption: r.caption });
+      if (out.length >= limit) break;
+    }
+    if (!out.length && anyAge) return (await candidates(st, { anyAge: true })).list.slice(0, limit).map((m) => ({ m, lastAt: last.get(m.key) || 0, caption: '' }));
+    return out;
+  }
+
+  // Действия с очередью из админки: top, up, down, bottom, remove, shuffle; caption - свой текст
+  async function move(key, act) {
+    const { rows } = await db.query('SELECT model_key, position FROM webshop.autopost_queue WHERE removed_at IS NULL ORDER BY position, added_at, model_key');
+    const i = rows.findIndex((r) => r.model_key === key);
+    if (i < 0) return false;
+    const pos = (j) => Number(rows[j].position);
+    if (act === 'top') await db.query('UPDATE webshop.autopost_queue SET position = $2 WHERE model_key = $1', [key, pos(0) - 1]);
+    else if (act === 'bottom') await db.query('UPDATE webshop.autopost_queue SET position = $2 WHERE model_key = $1', [key, pos(rows.length - 1) + 1]);
+    else if (act === 'up' || act === 'down') {
+      const j = act === 'up' ? i - 1 : i + 1;
+      if (j < 0 || j >= rows.length) return true;
+      // соседи меняются местами; одинаковые позиции разводятся
+      const a = pos(i); const b = pos(j);
+      await db.query('UPDATE webshop.autopost_queue SET position = $2 WHERE model_key = $1', [key, a === b ? b + (act === 'up' ? -0.5 : 0.5) : b]);
+      await db.query('UPDATE webshop.autopost_queue SET position = $2 WHERE model_key = $1', [rows[j].model_key, a]);
+    } else return false;
+    return true;
+  }
+
+  // Примерное время ближайших n публикаций по расписанию: ['сейчас' | 'ДД.ММ ЧЧ:ММ', ...]
+  async function upcoming(st, n) {
+    const out = [];
+    if (!st.enabled) return out;
+    const sl = slots(st);
+    const { day, min } = local(now());
+    const owed = sl.filter((x) => x <= min).length - await postedToday();
+    if (owed > 0) out.push('сейчас');
+    const [y, mo, d] = day.split('-').map(Number);
+    for (let k = 0; out.length < n && k < 400; k++) {
+      const dt = new Date(Date.UTC(y, mo - 1, d + k));
+      const label = `${String(dt.getUTCDate()).padStart(2, '0')}.${String(dt.getUTCMonth() + 1).padStart(2, '0')}`;
+      for (const x of sl) { if (out.length >= n) break; if (k === 0 && x <= min) continue; out.push(`${label} ${fmtHm(x)}`); }
+    }
+    return out;
   }
 
   // Фото поста: первые N фото модели как на сайте, со знаком (если включён)
@@ -148,9 +217,9 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
 
   // Опубликовать одну модель: одно фото - sendPhoto, несколько - альбом (sendMediaGroup). Подпись длиннее 1024 знаков
   // уходит отдельным сообщением сразу под фото (так делал и прежний бот).
-  async function publish(m, st, { manual = false } = {}) {
+  async function publish(m, st, { manual = false, own = '' } = {}) {
     const chat = chatOf(st.channel);
-    const text = caption(m, st);
+    const text = caption(m, st, own);
     const long = text.length > 1024;
     let first = null;
     let error = '';
@@ -174,6 +243,7 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
     }
     await db.query('INSERT INTO webshop.autopost_log (model_key, chat, message_id, ok, manual, error, posted_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
       [m.key, chat, first ? first.message_id : null, !error, manual, error, now()]);
+    if (!error) await db.query('DELETE FROM webshop.autopost_queue WHERE model_key = $1', [m.key]);
     if (error) log.warn(`[autopost] ${m.key}: ${error}`);
     return { ok: !error, error, messageId: first ? first.message_id : null, key: m.key };
   }
@@ -206,7 +276,7 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
       const [next] = await queue(st, { limit: 1 });
       if (!next) return null;
       state.lastTry = t.getTime();
-      return await publish(next.m, st);
+      return await publish(next.m, st, { own: next.caption });
     } catch (e) {
       log.warn(`[autopost] ${scrub(e.message)}`);
       return null;
@@ -227,10 +297,31 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
     fmtHm,
     caption: async (m) => caption(m, await conf()),
     captionWith: caption,
+    articleOf,
     sizeLine,
     matches,
     photosOf: async (m) => photosOf(m, await conf()),
     queue: async (opts) => queue(await conf(), opts),
+    move,
+    upcoming: async (n) => upcoming(await conf(), n),
+    async shuffle() {
+      await db.query('UPDATE webshop.autopost_queue SET position = random() * 1000000 WHERE removed_at IS NULL');
+    },
+    async remove(keys) {
+      if (keys.length) await db.query('UPDATE webshop.autopost_queue SET removed_at = $2 WHERE model_key = ANY($1)', [keys, now()]);
+    },
+    async setCaption(key, text) {
+      await db.query('UPDATE webshop.autopost_queue SET caption = $2 WHERE model_key = $1', [key, String(text || '').slice(0, 2000)]);
+    },
+    // Опубликовать конкретный товар из очереди прямо сейчас
+    async postKey(key) {
+      const st = await conf();
+      if (!token) return { ok: false, error: 'не задан токен бота' };
+      if (!chatOf(st.channel)) return { ok: false, error: 'не указан канал' };
+      const item = (await queue(st, { limit: 100000 })).find((x) => x.m.key === key);
+      if (!item) return { ok: false, error: 'товара уже нет в очереди: продан или не подходит под фильтры' };
+      return publish(item.m, st, { manual: true, own: item.caption });
+    },
     tick,
     postedToday,
     // Следующий товар - прямо сейчас (кнопка в админке); в счёт дневного расписания не идёт. Нет новых - самый давно выложенный.
@@ -241,7 +332,7 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
       const first = await queue(st, { limit: 1 });
       const [next] = first.length ? first : await queue(st, { limit: 1, anyAge: true });
       if (!next) return { ok: false, error: 'нет товаров для выкладки: под фильтры не подходит ни один товар в наличии с фото' };
-      return publish(next.m, st, { manual: true });
+      return publish(next.m, st, { manual: true, own: next.caption });
     },
     // Проверка: бот видит канал и может в нём публиковать
     async check(channel) {

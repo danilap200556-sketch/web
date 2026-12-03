@@ -21,6 +21,7 @@ const ACCESS = {
   pages: ['owner', 'editor'],
   electronics: ['owner', 'editor'],
   own: ['owner', 'editor'],           // свои товары: добавление, цены, остатки, фото
+  autopost: ['owner', 'editor'],      // автовыкладка товаров в Telegram-канал
   products: ['owner', 'editor'],      // «Все товары»: список, фото, выгрузка и загрузка таблицей (цены склада и партнёров - по catprices и eprices)
   catprices: ['owner'],               // цены и акции моделей склада: только владелец
   eprices: ['owner'],                 // закупочные цены: только владелец

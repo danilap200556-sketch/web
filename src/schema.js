@@ -353,6 +353,25 @@ const SCHEMA = [
      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
    )`,
   `CREATE INDEX IF NOT EXISTS model_photos_key_idx ON webshop.model_photos (model_key, position, id)`,
+  // Автовыкладка в Telegram-канал: что и когда опубликовано (ok = false - попытка с ошибкой). По ней выбирается следующий товар и считаются посты за день.
+  `CREATE TABLE IF NOT EXISTS webshop.autopost_log (
+     id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     model_key TEXT NOT NULL,
+     chat TEXT NOT NULL DEFAULT '',
+     message_id BIGINT,
+     ok BOOLEAN NOT NULL DEFAULT TRUE,
+     manual BOOLEAN NOT NULL DEFAULT FALSE,
+     error TEXT NOT NULL DEFAULT '',
+     posted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS autopost_log_key_idx ON webshop.autopost_log (model_key, posted_at)`,
+  `CREATE INDEX IF NOT EXISTS autopost_log_at_idx ON webshop.autopost_log (posted_at)`,
+  // Файлы настроек сайта (сейчас - свой водяной знак для постов в Telegram, PNG)
+  `CREATE TABLE IF NOT EXISTS webshop.site_assets (
+     name TEXT PRIMARY KEY,
+     data BYTEA NOT NULL,
+     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
 ];
 
 module.exports = { SCHEMA };

@@ -366,6 +366,12 @@ const SCHEMA = [
    )`,
   `CREATE INDEX IF NOT EXISTS autopost_log_key_idx ON webshop.autopost_log (model_key, posted_at)`,
   `CREATE INDEX IF NOT EXISTS autopost_log_at_idx ON webshop.autopost_log (posted_at)`,
+  // Файлы настроек сайта (сейчас - свой водяной знак для постов в Telegram, PNG)
+  `CREATE TABLE IF NOT EXISTS webshop.site_assets (
+     name TEXT PRIMARY KEY,
+     data BYTEA NOT NULL,
+     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
 ];
 
 module.exports = { SCHEMA };

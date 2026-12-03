@@ -46,7 +46,18 @@ function defaults(cfg) {
       },
     },
     // Автовыкладка товаров в Telegram-канал (раздел админки «Автовыкладка», src/autopost.js)
-    autopost: { enabled: false, channel: '', perDay: 5, from: '10:00', to: '21:00', depts: [], repeatDays: 30, newDays: 14, button: 'Купить на сайте' },
+    autopost: {
+      enabled: false, channel: '', perDay: 5, from: '10:00', to: '21:00', repeatDays: 30, photos: 5,
+      // Что выкладывать: пусто - всё (отделы, типы товара, бренды, источники: stock - склад, own - свои, ext - электроника партнёров)
+      depts: [], types: [], brands: [], kinds: [],
+      // Шаблон поста (как в прежнем боте): {название} - ссылка на товар на сайте, {артикул}, {бренд}, {размеры}, {цена}, {старая_цена}, {скидка}, {ссылка}.
+      // Строка с подстановкой, которой нет у товара (например, артикул), убирается целиком.
+      template: '{название}\n\nАртикул: {артикул}\n\nДоступны в размерах:\n\n{размеры}\n\nЦена: {цена}\n\nДля покупки - @kicksolemanager',
+      templateOne: '{название}\n\nАртикул: {артикул}\n\nЦена: {цена}\n\nДля покупки - @kicksolemanager',
+      sizeLine: '{US} US / {EU} EU / {RU} RU / {CM} см',
+      sizeFallback: '{EU} EU / {RU} RU',
+      wm: { on: true, size: 15, bottom: 5, opacity: 100 },
+    },
   };
 }
 

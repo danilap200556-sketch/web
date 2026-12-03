@@ -204,6 +204,15 @@ function createMedia(db, { partner, studio: useStudio = true, disk = null } = {}
     });
   }
 
+  // Готовый JPEG фото в том же виде, что на сайте (белый квадрат, товар по центру), ширина w: для постов в Telegram
+  async function jpeg(id, w = 1280) {
+    const width = WIDTHS.has(w) ? w : 1280;
+    const hit = id < 0
+      ? await renderExt(Math.floor(-id / 10), -id % 10, width, false)
+      : await viaDisk(`p${id}_${flavor(width, false)}`, false, () => render(id, width, false));
+    return hit ? hit.buf : null;
+  }
+
   // Исходный снимок по номеру фото (любого вида): для выгрузки фото архивом и для переноса в свои фото модели. null - нет такого.
   async function original(id) {
     if (id < 0) {
@@ -214,7 +223,7 @@ function createMedia(db, { partner, studio: useStudio = true, disk = null } = {}
     return load(id);
   }
 
-  return { mount, isClean, analyse, original, dropMemory: () => { cache.map.clear(); cache.size = 0; infoCache.clear(); } };
+  return { mount, isClean, analyse, original, jpeg, dropMemory: () => { cache.map.clear(); cache.size = 0; infoCache.clear(); } };
 }
 
 module.exports = { createMedia, analyse, LOOK };

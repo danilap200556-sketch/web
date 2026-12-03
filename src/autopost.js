@@ -1,18 +1,23 @@
 'use strict';
-// Автовыкладка товаров в Telegram-канал. Пост собирается из того, что сейчас на сайте: главное фото, название-ссылка на карточку,
-// цена (со скидкой - и зачёркнутая), размеры в наличии. Настройки - в админке «Автовыкладка» (settings.autopost).
+// Автовыкладка товаров в Telegram-канал (как прежний бот автопостинга, но прямо с сайта).
+// Пост собирается в момент публикации из того, что сейчас на сайте: до N фото (альбомом) с водяным знаком,
+// текст по шаблону из админки: название - ссылка на товар на сайте, артикул, размеры в наличии (US / EU / RU / см по размерным сеткам сайта), цена.
+// Настройки - в админке «Автовыкладка» (settings.autopost).
 //
-// Что выкладывается: только видимые на сайте модели в наличии, с фото и ценой (и, если выбраны, только из нужных отделов).
+// Что выкладывается: видимые на сайте модели в наличии, с фото и ценой; можно ограничить отделами, типами товара, брендами и источниками.
 // Порядок: сначала те, что ещё ни разу не выкладывались, новые первыми; потом выложенные давно (не раньше чем через repeatDays дней),
 // самые давние первыми. Расписание: perDay постов в день, равномерно между from и to по времени магазина.
 // Если сайт был выключен, пропущенные посты не выкладываются пачкой: не чаще одного поста в 10 минут.
-const { rub } = require('./util');
+const { chartFor, parseEu } = require('./sizecharts');
+const { applyWatermark, markOf } = require('./watermark');
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const hm = (t) => { const m = /^(\d{1,2}):(\d{2})$/.exec(String(t || '')); return m && +m[1] < 24 && +m[2] < 60 ? +m[1] * 60 + +m[2] : null; };
 const fmtHm = (min) => `${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
-const tag = (s) => String(s || '').replace(/[^\p{L}\p{N}]+/gu, '');
+const numStr = (n) => String(Math.round(Number(n) * 100) / 100);
 const MIN_GAP_MS = 10 * 60_000;
+const KINDS = { stock: 'Склад', own: 'Свои товары', ext: 'Электроника партнёров' };
+const kindOf = (m) => (m.own ? 'own' : m.ext ? 'ext' : 'stock');
 
 // Время публикаций за день (минуты от полуночи): perDay штук от from до to
 function slots(st) {
@@ -21,6 +26,22 @@ function slots(st) {
   const b = Math.max(a, hm(st.to) ?? a);
   if (n === 1) return [a];
   return Array.from({ length: n }, (_, i) => Math.round(a + (i * (b - a)) / (n - 1)));
+}
+
+// Строка размера: «5.5 US / 38 EU / 37 RU / 23.3 см» по таблице бренда (Nike/Jordan, adidas/Yeezy, New Balance);
+// размер, которого нет в таблице или у бренда без таблицы, - по запасной строке («38 EU / 37 RU»); буквенный (M, XL) - как есть
+function sizeLine(m, s, st) {
+  const eu = parseEu(s.size);
+  if (!Number.isFinite(eu)) return s.label || s.size;
+  const vals = { '{EU}': numStr(eu), '{RU}': String(Math.floor(eu) - 1), '{US}': '', '{CM}': '' };
+  const chart = chartFor(m.brand || m.fullName || m.title);
+  let line = st.sizeFallback || '{EU} EU / {RU} RU';
+  if (chart.key !== 'universal') {
+    let best = null;
+    for (const r of chart.rows) { const d = Math.abs(parseEu(r.eu) - eu); if (d <= 0.25 && (!best || d < best.d)) best = { r, d }; }
+    if (best) { vals['{US}'] = String(best.r.usM); vals['{CM}'] = String(best.r.cm); line = st.sizeLine || '{US} US / {EU} EU / {RU} RU / {CM} см'; }
+  }
+  return line.replace(/\{(US|EU|RU|CM)\}/g, (x) => vals[x]);
 }
 
 function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, log = console, now = () => new Date() }) {
@@ -40,8 +61,13 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
     return j.result;
   }
 
-  const conf = async () => ({ ...(await settings.get()).autopost });
-  // «@kicksole» или «-100123...»; ссылка на канал «kicksole» тоже понимается
+  // Сохранённые настройки поверх значений по умолчанию (новые поля появляются и у старых сохранённых настроек)
+  const conf = async () => {
+    const d = settings.defaults.autopost;
+    const s = (await settings.get()).autopost || {};
+    return { ...d, ...s, wm: { ...d.wm, ...(s.wm || {}) } };
+  };
+  // «@kicksole», «-100123...» или ссылка https://t.me/kicksole
   const chatOf = (c) => {
     const t = String(c || '').trim().replace(/^https?:\/\/t\.me\//i, '').replace(/\/+$/, '');
     if (/^-?\d{5,}$/.test(t)) return t;
@@ -49,69 +75,97 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
   };
 
   const linkOf = (m) => `${base()}/p/${m.slug}?utm_source=telegram&utm_medium=channel&utm_campaign=autopost`;
+  const articleOf = (m) => (m.own ? m.own.article : m.ext ? '' : m.key);
+  const hasSizes = (m) => m.sizes.some((s) => s.qty > 0 && s.size);
 
-  // Текст поста (HTML Telegram): не длиннее 1024 знаков подписи к фото
-  function caption(m, { isNew = false } = {}) {
-    const lines = [`<b><a href="${esc(linkOf(m))}">${esc(m.fullName || m.title)}</a></b>`];
-    if (isNew) lines.push('🆕 Новинка');
-    lines.push(m.oldPrice > m.price ? `💰 <b>${esc(rub(m.price))}</b>  <s>${esc(rub(m.oldPrice))}</s>${m.discount ? ` −${m.discount}%` : ''}` : `💰 <b>${esc(rub(m.price))}</b>`);
-    const sizes = m.sizes.filter((s) => s.qty > 0 && s.size).map((s) => s.label);
-    if (sizes.length) lines.push(`📏 Размеры в наличии: ${esc(sizes.join(', '))}`);
-    else lines.push('✅ В наличии');
-    const tags = [m.brand && `#${tag(m.brand)}`, m.type && `#${tag(m.type)}`].filter((x) => x && x.length > 1);
-    if (tags.length) lines.push(esc(tags.join(' ')));
-    let text = lines.join('\n');
-    if (text.length > 1024) text = text.slice(0, 1020) + '…';
-    return text;
+  // Текст поста по шаблону (HTML Telegram). Строка с пустой подстановкой убирается целиком.
+  function caption(m, st) {
+    const sizes = [...new Set(m.sizes.filter((s) => s.qty > 0 && s.size).map((s) => sizeLine(m, s, st)))];
+    const vals = {
+      '{название}': `<a href="${esc(linkOf(m))}">${esc(m.title || m.fullName)}</a>`,
+      '{полное_название}': `<a href="${esc(linkOf(m))}">${esc(m.fullName || m.title)}</a>`,
+      '{тип}': esc(m.type || ''),
+      '{ссылка}': esc(linkOf(m)),
+      '{артикул}': esc(articleOf(m)),
+      '{бренд}': esc(m.brand || ''),
+      '{размеры}': esc(sizes.join('\n')),
+      '{цена}': m.price ? String(Math.round(m.price)) : '',
+      '{старая_цена}': m.oldPrice > m.price ? String(Math.round(m.oldPrice)) : '',
+      '{скидка}': m.oldPrice > m.price && m.discount ? `−${m.discount}%` : '',
+    };
+    const tpl = String((hasSizes(m) ? st.template : st.templateOne) || st.template || '{название}');
+    const lines = tpl.replace(/\r/g, '').split('\n').filter((line) => !Object.keys(vals).some((k) => line.includes(k) && !vals[k]));
+    return lines.join('\n').replace(/\{[а-я_]+\}/g, (k) => (k in vals ? vals[k] : k)).replace(/\n{3,}/g, '\n\n').trim();
   }
 
-  // Очередь: модели, которые можно выложить, в порядке выкладки. Возвращает [{ m, lastAt, isNew }].
-  // anyAge - без ограничения «повторять не раньше чем через»: для ручной публикации, когда новых нет
+  // Подходит ли модель под фильтры выкладки
+  function matches(m, st) {
+    const has = (list) => Array.isArray(list) && list.length;
+    if (has(st.depts) && !st.depts.includes(m.dept)) return false;
+    if (has(st.kinds) && !st.kinds.includes(kindOf(m))) return false;
+    if (has(st.types) && !st.types.map((t) => t.toLowerCase()).includes(String(m.type || '').toLowerCase())) return false;
+    if (has(st.brands) && !st.brands.map((t) => t.toLowerCase()).includes(String(m.brand || '').toLowerCase())) return false;
+    return true;
+  }
+
+  // Очередь: модели, которые можно выложить, в порядке выкладки. anyAge - без ограничения «повторять не раньше чем через»
+  // (ручная публикация, когда новых нет). Возвращает [{ m, lastAt }].
   async function queue(st, { limit = 50, anyAge = false } = {}) {
     await catalog.ensure();
-    const depts = Array.isArray(st.depts) ? st.depts.filter(Boolean) : [];
-    const list = (catalog.models || []).filter((m) => m.inStock && m.photos.length && m.price > 0 && (!depts.length || depts.includes(m.dept)));
+    const list = (catalog.models || []).filter((m) => m.inStock && m.photos.length && m.price > 0 && matches(m, st));
     const { rows } = await db.query('SELECT model_key, MAX(posted_at) AS at FROM webshop.autopost_log WHERE ok GROUP BY model_key');
     const last = new Map(rows.map((r) => [r.model_key, new Date(r.at).getTime()]));
     const repeatMs = anyAge ? 0 : Math.max(1, Number(st.repeatDays) || 30) * 86400_000;
-    const newMs = Math.max(0, Number(st.newDays) || 0) * 86400_000;
     const t = now().getTime();
     const fresh = list.filter((m) => !last.has(m.key)).sort((a, b) => b.createdAt - a.createdAt);
     const again = list.filter((m) => last.has(m.key) && t - last.get(m.key) >= repeatMs).sort((a, b) => last.get(a.key) - last.get(b.key));
-    return [...fresh, ...again].slice(0, limit).map((m) => ({ m, lastAt: last.get(m.key) || 0, isNew: !last.has(m.key) && newMs > 0 && m.createdAt > 0 && t - m.createdAt <= newMs }));
+    return [...fresh, ...again].slice(0, limit).map((m) => ({ m, lastAt: last.get(m.key) || 0 }));
   }
 
-  // Опубликовать одну модель. Фото: сначала ссылкой на фото сайта (Telegram скачает сам), не вышло - файлом.
-  async function publish(item, st, { manual = false } = {}) {
+  // Фото поста: первые N фото модели как на сайте, со знаком (если включён)
+  async function photosOf(m, st) {
+    const n = Math.max(1, Math.min(10, Number(st.photos) || 5));
+    const mark = st.wm.on ? await markOf(db) : null;
+    const out = [];
+    for (const id of m.photos.slice(0, n)) {
+      let buf = null;
+      try { buf = media ? await media.jpeg(id, 1280) : null; } catch { buf = null; }
+      if (!buf) continue;
+      out.push(mark ? await applyWatermark(buf, mark, st.wm) : buf);
+    }
+    return out;
+  }
+
+  // Опубликовать одну модель: одно фото - sendPhoto, несколько - альбом (sendMediaGroup). Подпись длиннее 1024 знаков
+  // уходит отдельным сообщением сразу под фото (так делал и прежний бот).
+  async function publish(m, st, { manual = false } = {}) {
     const chat = chatOf(st.channel);
-    const { m } = item;
-    const text = caption(m, item);
-    const markup = st.button ? { inline_keyboard: [[{ text: String(st.button).slice(0, 40), url: linkOf(m) }]] } : undefined;
-    let msg = null;
+    const text = caption(m, st);
+    const long = text.length > 1024;
+    let first = null;
     let error = '';
     try {
-      const photo = `${base()}/media/${m.cover < 0 ? `x/${-m.cover}` : `p/${m.cover}`}/1280.jpg`;
-      try {
-        if (!base()) throw new Error('нет PUBLIC_URL');
-        msg = await call('sendPhoto', { chat_id: chat, photo, caption: text, parse_mode: 'HTML', ...(markup ? { reply_markup: markup } : {}) });
-      } catch (e) {
-        const raw = media ? await media.original(m.cover) : null;
-        if (!raw) throw e;
-        const fd = new FormData();
-        fd.set('chat_id', chat);
-        fd.set('caption', text);
-        fd.set('parse_mode', 'HTML');
-        if (markup) fd.set('reply_markup', JSON.stringify(markup));
-        fd.set('photo', new Blob([raw], { type: 'image/jpeg' }), 'photo.jpg');
-        msg = await call('sendPhoto', fd, { form: true });
+      const photos = await photosOf(m, st);
+      if (!photos.length) throw new Error('не удалось подготовить фото товара');
+      const fd = new FormData();
+      fd.set('chat_id', chat);
+      if (photos.length === 1) {
+        if (!long) { fd.set('caption', text); fd.set('parse_mode', 'HTML'); }
+        fd.set('photo', new Blob([photos[0]], { type: 'image/jpeg' }), 'photo.jpg');
+        first = await call('sendPhoto', fd, { form: true });
+      } else {
+        fd.set('media', JSON.stringify(photos.map((_, i) => ({ type: 'photo', media: `attach://p${i}`, ...(i === 0 && !long ? { caption: text, parse_mode: 'HTML' } : {}) }))));
+        photos.forEach((p, i) => fd.set(`p${i}`, new Blob([p], { type: 'image/jpeg' }), `p${i}.jpg`));
+        first = (await call('sendMediaGroup', fd, { form: true }))[0];
       }
+      if (long) await call('sendMessage', { chat_id: chat, text, parse_mode: 'HTML', link_preview_options: { is_disabled: true } });
     } catch (e) {
       error = scrub(e.message).slice(0, 300);
     }
     await db.query('INSERT INTO webshop.autopost_log (model_key, chat, message_id, ok, manual, error, posted_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
-      [m.key, chat, msg ? msg.message_id : null, !error, manual, error, now()]);
+      [m.key, chat, first ? first.message_id : null, !error, manual, error, now()]);
     if (error) log.warn(`[autopost] ${m.key}: ${error}`);
-    return { ok: !error, error, messageId: msg ? msg.message_id : null, key: m.key };
+    return { ok: !error, error, messageId: first ? first.message_id : null, key: m.key };
   }
 
   // Дата и минуты «сейчас» по времени магазина
@@ -142,7 +196,7 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
       const [next] = await queue(st, { limit: 1 });
       if (!next) return null;
       state.lastTry = t.getTime();
-      return await publish(next, st);
+      return await publish(next.m, st);
     } catch (e) {
       log.warn(`[autopost] ${scrub(e.message)}`);
       return null;
@@ -154,23 +208,29 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
   return {
     enabled: () => Boolean(token),
     ownToken,
+    KINDS,
+    kindOf,
+    conf,
     chatOf,
     slots,
     fmtHm,
-    caption,
-    linkOf,
+    caption: async (m) => caption(m, await conf()),
+    captionWith: caption,
+    sizeLine,
+    matches,
+    photosOf: async (m) => photosOf(m, await conf()),
     queue: async (opts) => queue(await conf(), opts),
     tick,
     postedToday,
-    // Следующий товар из очереди - прямо сейчас (кнопка в админке); в счёт дневного расписания не идёт
+    // Следующий товар - прямо сейчас (кнопка в админке); в счёт дневного расписания не идёт. Нет новых - самый давно выложенный.
     async postNext() {
       const st = await conf();
       if (!token) return { ok: false, error: 'не задан токен бота' };
       if (!chatOf(st.channel)) return { ok: false, error: 'не указан канал' };
       const first = await queue(st, { limit: 1 });
       const [next] = first.length ? first : await queue(st, { limit: 1, anyAge: true });
-      if (!next) return { ok: false, error: 'нет товаров для выкладки: на сайте нет видимых товаров в наличии с фото' };
-      return publish(next, st, { manual: true });
+      if (!next) return { ok: false, error: 'нет товаров для выкладки: под фильтры не подходит ни один товар в наличии с фото' };
+      return publish(next.m, st, { manual: true });
     },
     // Проверка: бот видит канал и может в нём публиковать
     async check(channel) {
@@ -201,4 +261,4 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
   };
 }
 
-module.exports = { createAutopost, slots };
+module.exports = { createAutopost, slots, sizeLine };

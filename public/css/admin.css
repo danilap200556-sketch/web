@@ -125,6 +125,7 @@ select { appearance: none; padding-right: 34px; background-image: url("data:imag
 .card { background: var(--surface-1); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); padding: 18px 20px 20px; min-width: 0; }
 .card--pad { padding: 20px; }
 .card--pad > h2 { margin-bottom: 12px; }
+form.card--pad > h2 ~ h2 { margin-top: 22px; }
 .card__h { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 14px; }
 .card__h p { margin: 4px 0 0; font-size: 13px; }
 .card__h > p { margin: 0; }
@@ -369,8 +370,16 @@ a.stat:hover { border-color: var(--line-strong); color: inherit; }
 .heromedia__form .field { flex: 1 1 280px; }
 .heromedia__progress { width: 100%; height: 8px; }
 .heromedia__msg--report { white-space: pre-line; flex-basis: 100%; }
+.apfilters { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-bottom: 18px; }
+.apfilters fieldset { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 0; min-width: 0; }
+.apfilters legend { font-weight: 650; padding: 0 4px; }
+.apchecks { display: grid; gap: 4px; max-height: 220px; overflow: auto; }
+.aptpl { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); gap: 18px; align-items: start; margin-bottom: 18px; }
+@media (max-width: 900px) { .aptpl { grid-template-columns: 1fr; } }
+.aptpl textarea { font-family: inherit; }
 .apost { display: flex; gap: 16px; align-items: flex-start; padding: 14px; border: 1px solid var(--line); border-radius: 12px; max-width: 560px; }
-.apost img { border-radius: 8px; object-fit: cover; flex: none; }
+.apost img { border-radius: 8px; object-fit: cover; flex: none; background: #fff; }
+.appreview .apost { flex-direction: column; }
 .apost p { margin: 0; }
 .pfilters { display: grid; gap: 10px; }
 .pfilters__more > summary { cursor: pointer; color: var(--text-muted); font-weight: 600; }

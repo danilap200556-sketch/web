@@ -168,6 +168,72 @@ test.describe('автовыкладка', () => {
     assert.deepEqual(back.map((x) => x.m.key), ['AP-2', 'JI2003'], 'через 30 дней - снова, давно выложенные первыми');
   });
 
+  test('очередь хранится: порядок ⤒ ↑ ↓ ⤓, убрать, перемешать, свой текст, примерное время', async () => {
+    await shop.db.query('DELETE FROM webshop.autopost_log');
+    await shop.db.query('DELETE FROM webshop.autopost_queue');
+    await setConf({ perDay: 2, from: '10:00', to: '12:00' });
+    const ap = make(at('2026-12-02T06:00:00Z'));
+    const keys = async () => (await ap.queue()).map((x) => x.m.key);
+    assert.deepEqual(await keys(), ['AP-2', 'JI2003']);
+    assert.equal(await ap.move('JI2003', 'top'), true);
+    assert.deepEqual(await keys(), ['JI2003', 'AP-2']);
+    await ap.move('JI2003', 'down');
+    assert.deepEqual(await keys(), ['AP-2', 'JI2003']);
+    await ap.move('JI2003', 'up');
+    assert.deepEqual(await keys(), ['JI2003', 'AP-2']);
+    await ap.move('JI2003', 'bottom');
+    assert.deepEqual(await keys(), ['AP-2', 'JI2003'], 'порядок сохраняется между вызовами');
+    // Примерное время: два поста в день, 10:00 и 12:00 по Москве; сейчас 09:00
+    assert.deepEqual(await ap.upcoming(3), ['02.12 10:00', '02.12 12:00', '03.12 10:00']);
+    // Свой текст поста для одного товара
+    await ap.setCaption('JI2003', 'Только сегодня: {название}\nЦена {цена}');
+    const item = (await ap.queue()).find((x) => x.m.key === 'JI2003');
+    assert.equal(item.caption, 'Только сегодня: {название}\nЦена {цена}');
+    // Убранный товар не возвращается до срока повтора
+    await ap.remove(['AP-2']);
+    assert.deepEqual(await keys(), ['JI2003']);
+    assert.deepEqual((await make(at('2026-12-20T06:00:00Z')).queue()).map((x) => x.m.key), ['JI2003']);
+    assert.deepEqual((await make(at('2027-01-10T06:00:00Z')).queue()).map((x) => x.m.key).sort(), ['AP-2', 'JI2003'], 'через 30 дней снова в очереди');
+    await ap.shuffle();
+    assert.equal((await keys()).length, 2);
+    // Публикуется первый в очереди, со своим текстом; после публикации уходит из очереди
+    await ap.move('JI2003', 'top');
+    const n = tg.calls.length;
+    const r = await make(at('2027-01-10T07:05:00Z')).tick();
+    assert.equal(r.key, 'JI2003');
+    const sent = tg.calls.slice(n).find((c) => c.method === 'sendMediaGroup' || c.method === 'sendPhoto');
+    const cap = sent.method === 'sendPhoto' ? sent.body.caption : sent.body.media[0].caption;
+    assert.match(cap, /^Только сегодня: <a href=/);
+    assert.deepEqual((await make(at('2027-01-10T07:06:00Z')).queue()).map((x) => x.m.key), ['AP-2']);
+    await shop.db.query('DELETE FROM webshop.autopost_log');
+    await shop.db.query('DELETE FROM webshop.autopost_queue');
+  });
+
+  test('админка: очередь с фото, временем и кнопками; действия кнопок', async () => {
+    await setConf({});
+    const page = (await owner.c.get('/admin/autopost')).text;
+    assert.match(page, /Очередь постов/);
+    assert.match(page, /арт\. JI2003 · размеры сейчас: <b>38, 38\.5, 39\.5, 40\.5<\/b> · 2 фото · 🕐/);
+    assert.match(page, /текст по шаблону/);
+    for (const v of ['top', 'up', 'down', 'bottom', 'post', 'remove']) assert.match(page, new RegExp(`value="${v}\\|JI2003"`));
+    let r = await owner.c.post('/admin/autopost/queue', { _csrf: owner.csrf, do: 'top|JI2003' });
+    assert.equal(r.status, 302);
+    assert.equal((await make(at('2026-12-02T06:00:00Z')).queue())[0].m.key, 'JI2003');
+    r = await owner.c.post('/admin/autopost/queue', [['_csrf', owner.csrf], ['do', 'remove-selected'], ['sel', 'AP-2']]);
+    assert.deepEqual((await make(at('2026-12-02T06:00:00Z')).queue()).map((x) => x.m.key), ['JI2003']);
+    // Свой текст: страница, сохранение, проверка {название}, возврат к шаблону
+    assert.match((await owner.c.get('/admin/autopost/item?key=JI2003')).text, /Текст поста для этого товара/);
+    await owner.c.post('/admin/autopost/item', { _csrf: owner.csrf, key: 'JI2003', caption: 'без ссылки' });
+    assert.equal((await make(at('2026-12-02T06:00:00Z')).queue())[0].caption, '', 'без {название} не сохраняется');
+    await owner.c.post('/admin/autopost/item', { _csrf: owner.csrf, key: 'JI2003', caption: '{название}\nНовинка!' });
+    assert.equal((await make(at('2026-12-02T06:00:00Z')).queue())[0].caption, '{название}\nНовинка!');
+    assert.match((await owner.c.get('/admin/autopost')).text, /свой текст/);
+    await owner.c.post('/admin/autopost/item', { _csrf: owner.csrf, key: 'JI2003', reset: '1', caption: '' });
+    assert.equal((await make(at('2026-12-02T06:00:00Z')).queue())[0].caption, '');
+    assert.equal((await manager.c.post('/admin/autopost/queue', { _csrf: manager.csrf, do: 'shuffle' })).status, 403);
+    await shop.db.query('DELETE FROM webshop.autopost_queue');
+  });
+
   test('выключено или без канала - ничего не выкладывается', async () => {
     const n = posts().length;
     await setConf({ enabled: false });

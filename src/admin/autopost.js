@@ -6,6 +6,7 @@ const { html, raw } = require('../html');
 const { DEPARTMENTS } = require('../model');
 const { rub, num, clampInt } = require('../util');
 const { photoUrl } = require('../shopviews');
+const { parseTimes } = require('../autopost');
 
 const MAX_MARK = 5 * 1024 * 1024;
 const HELP = [['{название}', 'название товара (как на карточке, без типа), ссылкой на товар на сайте'], ['{полное_название}', 'название с типом («Кроссовки …»), тоже ссылкой'], ['{тип}', 'тип товара'], ['{артикул}', 'артикул'], ['{бренд}', 'бренд'],
@@ -44,7 +45,7 @@ module.exports = function mount({ db, auth, render, router, settings, autopost, 
       <section class="card card--pad">
         <p class="muted">Сайт сам выкладывает товары в ваш Telegram-канал по расписанию: до ${st.photos} фото альбомом с водяным знаком и текст по вашему шаблону.
           Название в посте - ссылка на товар на сайте; цена и размеры берутся с сайта в момент публикации, проданные размеры в пост не попадают.</p>
-        <p>${!autopost.enabled() ? chip('chip--amber', 'не задан токен бота') : st.enabled && chat ? chip('chip--green', `включено: ${st.perDay} в день, сегодня выложено ${today}`) : chip('chip--gray', 'выключено')}
+        <p>${!autopost.enabled() ? chip('chip--amber', 'не задан токен бота') : st.enabled && chat ? chip('chip--green', `включено: ${times.length} в день, сегодня выложено ${today}`) : chip('chip--gray', 'выключено')}
           ${autopost.enabled() ? html`<span class="muted">Публикует ${autopost.ownToken ? 'бот из AUTOPOST_BOT_TOKEN' : 'бот сайта (TELEGRAM_BOT_TOKEN)'}${autopost.viaRelay ? ', через посредника (AUTOPOST_API_URL)' : ''}.</span>` : ''}</p>
         ${!autopost.enabled() ? html`<p class="hint">Чтобы публиковать, на сервере в файле <code>.env</code> нужен токен бота: <code>AUTOPOST_BOT_TOKEN=...</code> (ваш бот автопостинга) или <code>TELEGRAM_BOT_TOKEN</code> (бот сайта). После правки пересоберите сайт.</p>` : ''}
       </section>
@@ -86,12 +87,11 @@ module.exports = function mount({ db, auth, render, router, settings, autopost, 
         <div class="mform__grid">
           <label class="check field--wide"><input type="checkbox" name="enabled" ${st.enabled ? 'checked' : ''}><span>Выкладывать по расписанию</span></label>
           <label class="field">Канал<input name="channel" value="${st.channel}" placeholder="@kicksole или -1001234567890" maxlength="100"></label>
-          <label class="field">Постов в день<input name="perDay" value="${st.perDay}" inputmode="numeric" maxlength="2"></label>
-          <label class="field">Первый пост в<input type="time" name="from" value="${st.from}"></label>
-          <label class="field">Последний пост в<input type="time" name="to" value="${st.to}"></label>
+          <label class="field field--wide">Время постов по Москве <span class="muted">(через пробел или запятую; сколько времён - столько постов в день)</span>
+            <input name="times" value="${times.join(' ')}" placeholder="09:00 12:00 15:00 18:00 21:00" maxlength="400"></label>
           <label class="field">Фото в посте, до<input name="photos" value="${st.photos}" inputmode="numeric" maxlength="2"></label>
           <label class="field">Повторять товар не раньше чем через, дней<input name="repeatDays" value="${st.repeatDays}" inputmode="numeric" maxlength="3"></label>
-          <p class="muted field--wide">Время публикаций (по Москве): ${times.join(', ')}. Сначала выкладываются товары, которые ещё ни разу не выкладывались (новые первыми), потом выложенные давно.
+          <p class="muted field--wide">Сейчас: <b>${times.length}</b> ${times.length % 10 === 1 && times.length % 100 !== 11 ? 'пост' : times.length % 10 >= 2 && times.length % 10 <= 4 && (times.length % 100 < 10 || times.length % 100 >= 20) ? 'поста' : 'постов'} в день - ${times.join(', ')}. Сначала выкладываются товары, которые ещё ни разу не выкладывались (новые первыми), потом выложенные давно.
             Если сайт был выключен, пропущенные посты не идут пачкой - не чаще одного в 10 минут.</p>
         </div>
 
@@ -169,21 +169,20 @@ module.exports = function mount({ db, auth, render, router, settings, autopost, 
     } catch (e) { next(e); }
   });
 
-  const hmOk = (v) => /^([01]\d|2[0-3]):[0-5]\d$/.test(String(v || ''));
   const list = (v, max = 200) => [...new Set([].concat(v || []).map((x) => String(x).trim().slice(0, 60)).filter(Boolean))].slice(0, max);
   router.post('/autopost', auth.require('autopost'), async (req, res, next) => {
     try {
       const b = req.body;
       const int = (v, lo, hi) => { const n = parseInt(String(v ?? '').trim(), 10); return Number.isInteger(n) && n >= lo && n <= hi ? n : null; };
       const v = {
-        perDay: int(b.perDay, 1, 24), repeatDays: int(b.repeatDays, 1, 365), photos: int(b.photos, 1, 10),
+        repeatDays: int(b.repeatDays, 1, 365), photos: int(b.photos, 1, 10),
         wmSize: int(b.wmSize, 3, 60), wmBottom: int(b.wmBottom, 0, 40), wmOpacity: int(b.wmOpacity, 5, 100),
       };
       const channel = String(b.channel || '').trim().slice(0, 100);
       const template = String(b.template || '').replace(/\r/g, '').trim().slice(0, 2000);
       const templateOne = String(b.templateOne || '').replace(/\r/g, '').trim().slice(0, 2000);
-      const err = v.perDay === null ? 'Постов в день: от 1 до 24' : v.photos === null ? 'Фото в посте: от 1 до 10'
-        : !hmOk(b.from) || !hmOk(b.to) || b.from > b.to ? 'Время: первый пост не позже последнего'
+      const tm = parseTimes(b.times);
+      const err = tm.error ? `Время постов: ${tm.error}` : v.photos === null ? 'Фото в посте: от 1 до 10'
           : v.repeatDays === null ? 'Повтор: от 1 до 365 дней'
             : v.wmSize === null || v.wmBottom === null || v.wmOpacity === null ? 'Водяной знак: ширина 3-60 %, отступ 0-40 %, непрозрачность 5-100 %'
               : !/\{(полное_)?название\}/.test(template) ? 'В шаблоне поста нужна подстановка {название}'
@@ -193,7 +192,7 @@ module.exports = function mount({ db, auth, render, router, settings, autopost, 
       const cur = await autopost.conf();
       await settings.set({ autopost: {
         ...cur,
-        enabled: b.enabled === 'on', channel, perDay: v.perDay, from: b.from, to: b.to, repeatDays: v.repeatDays, photos: v.photos,
+        enabled: b.enabled === 'on', channel, times: tm.times, perDay: tm.times.length, repeatDays: v.repeatDays, photos: v.photos,
         depts: list(b.depts).filter((d) => DEPARTMENTS[d]), kinds: list(b.kinds).filter((k) => autopost.KINDS[k]), types: list(b.types), brands: list(b.brands),
         template, templateOne: templateOne || template,
         sizeLine: String(b.sizeLine || '').trim().slice(0, 120) || cur.sizeLine,

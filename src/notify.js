@@ -53,15 +53,16 @@ function createNotifier({ db, cfg, bot = null, log = console }) {
     const { rows } = await db.query('SELECT * FROM webshop.orders WHERE id = $1', [orderId]);
     const o = rows[0];
     if (!o) return null;
-    const items = (await db.query('SELECT title, size, price, qty, product_id FROM webshop.order_items WHERE order_id = $1 ORDER BY id', [orderId])).rows;
+    const items = (await db.query('SELECT title, size, price, qty, product_id, preorder FROM webshop.order_items WHERE order_id = $1 ORDER BY id', [orderId])).rows;
     const lines = [`Новый заказ №${o.number} на ${rub(Number(o.total))}`, ''];
     lines.push(`Клиент: ${o.name}, ${formatPhone(o.phone)}${o.email ? ', ' + o.email : ''}`);
     const where = o.delivery_kind === 'pickup' ? '' : [o.delivery_city, o.delivery_point || o.delivery_address].filter(Boolean).join(', ');
     lines.push(`Доставка: ${o.delivery_title}${where ? ' · ' + where : ''}${Number(o.delivery_cost) ? ` (${rub(Number(o.delivery_cost))})` : ''}`);
     lines.push(`Оплата: ${(PAY_METHODS[o.pay_method] || {}).title || o.pay_method}`);
+    if (o.preorder) lines.push(`Под заказ: ${o.preorder}${Number(o.preorder_fee) ? ` (+${rub(Number(o.preorder_fee))})` : ''}`);
     if (Number(o.discount) > 0) lines.push(`${o.discount_note}: −${rub(Number(o.discount))}`);
     lines.push('', 'Состав:');
-    for (const i of items) lines.push(`• ${i.title}${i.size ? ' · ' + i.size : ''} × ${i.qty} - ${rub(Number(i.price) * i.qty)}${isExtPid(i.product_id) ? ' [товар партнёра]' : ''}`);
+    for (const i of items) lines.push(`• ${i.title}${i.size ? ' · ' + i.size : ''} × ${i.qty} - ${rub(Number(i.price) * i.qty)}${isExtPid(i.product_id) ? ' [товар партнёра]' : ''}${i.preorder ? ' [под заказ]' : ''}`);
     if (o.comment) lines.push('', `Комментарий: ${o.comment}`);
     if (siteUrl) lines.push('', `${siteUrl}/admin/orders/${o.id}`);
     return lines.join('\n');

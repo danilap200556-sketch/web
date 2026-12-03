@@ -6,6 +6,7 @@ const { buildModels, DEPARTMENTS } = require('./model');
 const { buildExtModels, SITE_PHOTO_BASE } = require('./ext');
 const { loadOwn, buildOwnModels } = require('./own');
 const { parseSpecs, SPEC_FACETS, SPEC_PARAMS, numOf } = require('./specs');
+const { preorderable, preSize } = require('./sizegrid');
 
 const PAGE_SIZE = 24;
 // Заказы в этих статусах держат товар в резерве: из остатка склада вычитаем, пока склад не списал его сам
@@ -174,7 +175,7 @@ class Catalog {
 
   async load() {
     const { db } = this;
-    const [prod, photos, reserved, flags, cfg, sitePrices, extRows, ownRows, modelPhotos] = await Promise.all([
+    const [prod, photos, reserved, flags, cfg, sitePrices, extRows, ownRows, modelPhotos, preRows] = await Promise.all([
       db.query(`SELECT p.id, p.sku, p.name, p.description, p.price::float8 AS price, COALESCE(p.market_vendor, '') AS vendor,
                        COALESCE(p.market_category_name, '') AS category, p.created_at, GREATEST(COALESCE(st.q, 0), 0)::int AS qty
                   FROM products p
@@ -188,6 +189,8 @@ class Catalog {
       loadOwn(this.db).catch((e) => { console.warn(`[own] свои товары недоступны: ${e.message}`); return []; }),
       // Свои фото моделей склада и партнёров (раздел «Все товары»); таблицы ещё нет (старая база в тестах) - без них
       db.query('SELECT model_key, id FROM webshop.model_photos ORDER BY model_key, position, id').then((r) => r.rows).catch(() => []),
+      // Размеры обуви «под заказ», которые уже клали в корзину (src/sizegrid.js)
+      db.query('SELECT id, model_key, size FROM webshop.preorder_sizes').then((r) => r.rows).catch(() => []),
     ]);
     const sitePhotos = new Map();
     for (const r of modelPhotos) {
@@ -234,6 +237,9 @@ class Catalog {
     this.byKey = new Map(models.map((m) => [m.key, m]));
     this.byProduct = new Map();
     for (const m of models) for (const s of m.sizes) this.byProduct.set(s.id, { model: m, size: s });
+    // Под заказ: номер размера ведёт к модели и цене модели; заказать можно, пока модель обувная и видима, а «под заказ» включён
+    this.preorderCfg = cfg.preorder || null;
+    for (const r of preRows) this.addPre(r);
     this.loadedAt = Date.now();
   }
 
@@ -359,6 +365,15 @@ class Catalog {
 
   newest(n = 8, filter = () => true) {
     return this.models.filter((m) => m.inStock && filter(m)).sort((a, b) => b.createdAt - a.createdAt).slice(0, n);
+  }
+
+  // Зарегистрировать размер под заказ (строка webshop.preorder_sizes) в номерах корзины. false - модель сейчас под заказ не продаётся.
+  addPre(row) {
+    const m = this.byKey && this.byKey.get(row.model_key);
+    if (!m || !preorderable(m, this.preorderCfg)) return false;
+    const size = preSize(m, row);
+    this.byProduct.set(size.id, { model: m, size });
+    return size;
   }
 
   deptKey(slug) { return this.deptSlugs.get(slug) || ''; }

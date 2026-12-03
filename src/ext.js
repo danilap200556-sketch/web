@@ -15,9 +15,13 @@ const OWN_BASE = 1_500_000_000;
 // Свои фото моделей склада и партнёров (webshop.model_photos, раздел «Все товары»): номер фото = SITE_PHOTO_BASE + id строки.
 // Это только номера фото (в корзину и заказ они не попадают как товар), до предела целого числа базы остаётся 147 млн.
 const SITE_PHOTO_BASE = 2_000_000_000;
+// Размеры «под заказ» (обувь, которой нет в наличии): номер размера в корзине и заказе = PRE_BASE + id строки webshop.preorder_sizes.
+// Это номера товаров, а не фото, поэтому совпадение диапазона с SITE_PHOTO_BASE не мешает. Со склада такие пары не списываются.
+const PRE_BASE = 2_000_000_000;
 const extPid = (id) => EXT_BASE + id;
 const isExtPid = (pid) => Number(pid) >= EXT_BASE && Number(pid) < OWN_BASE;
-const isOwnPid = (pid) => Number(pid) >= OWN_BASE;
+const isOwnPid = (pid) => Number(pid) >= OWN_BASE && Number(pid) < PRE_BASE;
+const isPrePid = (pid) => Number(pid) >= PRE_BASE;
 const extPhoto = (id, i) => -(id * 10 + i);
 const parseExtPhoto = (photoId) => { const n = -Number(photoId); return { id: Math.floor(n / 10), idx: n % 10 }; };
 
@@ -129,4 +133,4 @@ function buildExtModels(rows, { markupPct = 0, baseUrl = '', showOldPrice = fals
   return out;
 }
 
-module.exports = { EXT_BASE, OWN_BASE, SITE_PHOTO_BASE, EXT_STOCK, extPid, isExtPid, isOwnPid, extPhoto, parseExtPhoto, detectBrand, typeOfTitle, typeOfRow, buildExtModels, markup, priceOf };
+module.exports = { EXT_BASE, OWN_BASE, SITE_PHOTO_BASE, PRE_BASE, isPrePid, EXT_STOCK, extPid, isExtPid, isOwnPid, extPhoto, parseExtPhoto, detectBrand, typeOfTitle, typeOfRow, buildExtModels, markup, priceOf };

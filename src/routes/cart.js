@@ -8,11 +8,14 @@ const { card } = require('../shopviews');
 const sec = require('../security');
 const cartLib = require('../cart');
 const { quote, PAY_METHODS } = require('../delivery');
+const { grid } = require('../sizegrid');
 const { computeDiscount } = require('../loyalty');
 const { OrderError, STATUSES, FLOW, validateCheckout, createOrder, getOrderByToken } = require('../orders');
 const { photoUrl } = require('../shopviews');
 
 module.exports = function mount(app, { cfg, db, settings, catalog, carts, tracker, delivery, notifier, carriers, payments, partner }, shopCtx, send) {
+  // Срок под заказ для подписей: «обычная доставка 25-35 дней, экспресс 7-14 дней»
+  const preText = (ctx) => { const p = (ctx && ctx.settings && ctx.settings.preorder) || {}; return `обычная доставка ${p.normal || '25-35 дней'}, экспресс ${p.express || '7-14 дней'}`; };
   const { cartName, cartCountName, cookieOpts } = app.locals.cookies;
   const fmt = dateFmt(cfg.tz);
   const orderLimiter = new sec.RateLimiter(8, 10 * 60_000);
@@ -78,7 +81,7 @@ module.exports = function mount(app, { cfg, db, settings, catalog, carts, tracke
               <div class="cartline__info">
                 <a class="cartline__title" href="/p/${l.model.slug}">${l.model.title}</a>
                 <p class="muted">${[l.model.type, l.model.colorway].filter(Boolean).join(' · ')}</p>
-                ${l.size.size ? html`<p class="cartline__size">Размер: <b>${l.size.label}</b></p>` : ''}
+                ${l.size.size ? html`<p class="cartline__size">Размер: <b>${l.size.label}</b>${l.preorder ? html` · <span class="preorder">под заказ, ${preText(ctx)}</span>` : ''}</p>` : ''}
                 ${l.out ? html`<p class="warn">Этого товара уже нет в наличии - уберите его из корзины</p>` : l.short ? html`<p class="warn">В наличии только ${l.max} шт.</p>` : ''}
               </div>
               <form class="qty" action="/cart/update" method="post" data-qty-form>
@@ -124,7 +127,7 @@ module.exports = function mount(app, { cfg, db, settings, catalog, carts, tracke
       const { priced } = await loadCart(req);
       const lines = priced.lines.filter((l) => !l.gone).map((l) => ({
         pid: l.pid, title: l.model.title, href: `/p/${l.model.slug}`,
-        meta: [l.size.size ? `Размер ${l.size.label}` : '', l.model.colorway].filter(Boolean).join(' · '),
+        meta: [l.size.size ? `Размер ${l.size.label}${l.preorder ? ' · под заказ' : ''}` : '', l.model.colorway].filter(Boolean).join(' · '),
         qty: l.qty, max: l.max, price: l.price, sum: l.sum, img: l.model.cover ? photoUrl(l.model.cover, 360) : '', out: Boolean(l.out),
       }));
       const ft = req.ctx.freeFrom;
@@ -139,9 +142,25 @@ module.exports = function mount(app, { cfg, db, settings, catalog, carts, tracke
   app.post('/cart/add', async (req, res, next) => {
     try {
       await catalog.ensure();
-      const pid = parseInt(req.body.pid, 10);
-      const hit = catalog.byProduct.get(pid);
+      let pid = parseInt(req.body.pid, 10);
       const json = wantsJson(req);
+      // Размер обуви «под заказ»: «pre:42.5» и ключ модели (mk). Размер проверяется по сетке бренда, номер для корзины выдаётся при первом добавлении.
+      const raw0 = String(req.body.pid || '');
+      if (raw0.startsWith('pre:')) {
+        const st = await settings.get();
+        const m = catalog.byKey && catalog.byKey.get(String(req.body.mk || '').slice(0, 300));
+        const tile = m ? grid(m, { chartsText: (st.autopost || {}).charts, pre: st.preorder }).tiles.find((t) => t.pre && t.key === raw0.slice(4).trim()) : null;
+        if (!tile) {
+          if (json) return res.status(409).json({ ok: false, error: 'Этот размер сейчас нельзя заказать' });
+          return res.redirect(m ? `/p/${m.slug}` : '/cart');
+        }
+        const row = (await db.query(
+          `INSERT INTO webshop.preorder_sizes (model_key, size) VALUES ($1, $2)
+           ON CONFLICT (model_key, size) DO UPDATE SET size = EXCLUDED.size RETURNING id, model_key, size`, [m.key, tile.key])).rows[0];
+        const sz = catalog.addPre(row);
+        if (sz) pid = sz.id;
+      }
+      const hit = catalog.byProduct.get(pid);
       const back = typeof req.body.back === 'string' && req.body.back.startsWith('/') && !req.body.back.startsWith('//') ? req.body.back : '/cart';
       if (!hit || hit.model.hidden || hit.size.qty <= 0) {
         if (json) return res.status(409).json({ ok: false, error: 'Этого размера уже нет в наличии' });
@@ -153,7 +172,7 @@ module.exports = function mount(app, { cfg, db, settings, catalog, carts, tracke
       const cur = items.find((i) => i.pid === pid);
       if (cur && cur.qty >= hit.size.qty) {
         const priced0 = cartLib.price(catalog, items);
-        if (json) return res.status(409).json({ ok: false, error: `В наличии только ${hit.size.qty} шт.`, count: priced0.count });
+        if (json) return res.status(409).json({ ok: false, error: hit.size.preorder ? `Под заказ - не больше ${hit.size.qty} пар одного размера` : `В наличии только ${hit.size.qty} шт.`, count: priced0.count });
         return res.redirect('/cart');
       }
       const next_ = cartLib.add(items, pid, clampInt(req.body.qty, 1, cartLib.MAX_QTY, 1));
@@ -164,7 +183,7 @@ module.exports = function mount(app, { cfg, db, settings, catalog, carts, tracke
       if (json) {
         return res.json({
           ok: true, count: priced.count, subtotal: rub(priced.subtotal),
-          item: { title: hit.model.title, size: hit.size.size ? hit.size.label : '', price: rub(hit.size.price), img: hit.model.cover ? photoUrl(hit.model.cover, 360) : '' },
+          item: { title: hit.model.title, size: hit.size.size ? `${hit.size.label}${hit.size.preorder ? ' · под заказ' : ''}` : '', price: rub(hit.size.price), img: hit.model.cover ? photoUrl(hit.model.cover, 360) : '' },
         });
       }
       res.redirect('/cart');
@@ -187,7 +206,7 @@ module.exports = function mount(app, { cfg, db, settings, catalog, carts, tracke
   });
 
   // ---------- Оформление ----------
-  const emptyForm = () => ({ name: '', phone: '', email: '', delivery: '', mode: 'point', city: '', city_code: '', address: '', tcpoint: '', tcpoint_code: '', point: '', pay: '', comment: '', consent: '' });
+  const emptyForm = () => ({ name: '', phone: '', email: '', delivery: '', mode: 'point', city: '', city_code: '', address: '', tcpoint: '', tcpoint_code: '', point: '', pay: '', comment: '', consent: '', pre_speed: 'normal' });
 
   async function renderCheckout(req, res, { form = emptyForm(), error = '', status = 200 } = {}) {
     const ctx = req.ctx;
@@ -201,7 +220,11 @@ module.exports = function mount(app, { cfg, db, settings, catalog, carts, tracke
     if (!form.delivery && methods[0]) form.delivery = methods[0].code;
     if (!form.point && points[0]) form.point = String(points[0].id);
     const payCodes = await payments.methods();
-    if (!payCodes.includes(form.pay)) form.pay = payCodes[0];
+    // Под заказ: срок (обычный или экспресс с доплатой) и только предоплата
+    const hasPre = lines.some((l) => l.preorder);
+    const pre = ctx.settings.preorder || {};
+    const preFee = hasPre && form.pre_speed === 'express' ? Number(pre.expressFee) || 0 : 0;
+    if (!payCodes.includes(form.pay) || (hasPre && !PAY_METHODS[form.pay].needsPrepay)) form.pay = payCodes.find((c) => !hasPre || PAY_METHODS[c].needsPrepay) || payCodes[0];
     const idem = sec.randomId(12);
     const sel = methods.find((m) => m.code === form.delivery) || methods[0];
     const selDoor = sel && (sel.kind === 'courier' || (sel.kind === 'tc' && form.mode === 'door'));
@@ -230,6 +253,16 @@ module.exports = function mount(app, { cfg, db, settings, catalog, carts, tracke
 
           <fieldset class="step">
             <legend><span class="step__n">2</span> Доставка</legend>
+            ${hasPre ? html`<div class="preopt">
+              <p><b>В заказе есть товар под заказ</b> (${lines.filter((l) => l.preorder).map((l) => `${l.model.title}, ${l.size.label}`).join('; ')}). Выберите срок поставки:</p>
+              <div class="options options--2" role="radiogroup">
+                <label class="option"><input type="radio" name="pre_speed" value="normal" data-fee="0" ${form.pre_speed !== 'express' ? raw('checked') : ''}>
+                  <span class="option__ic">${icon('truck')}</span><span class="option__t"><b>Обычная доставка: ${pre.normal}</b><small>без доплаты</small></span></label>
+                <label class="option"><input type="radio" name="pre_speed" value="express" data-fee="${Number(pre.expressFee) || 0}" ${form.pre_speed === 'express' ? raw('checked') : ''}>
+                  <span class="option__ic">${icon('clock')}</span><span class="option__t"><b>Экспресс: ${pre.express}</b><small>${Number(pre.expressFee) ? `доплата ${rub(Number(pre.expressFee))}` : 'без доплаты'}</small></span></label>
+              </div>
+              <p class="muted">Срок - до отправки вам; ниже выберите, как получить заказ. Товар под заказ оплачивается заранее.</p>
+            </div>` : ''}
             <div class="options" role="radiogroup">
               ${methods.map((m) => {
                 const q = quote(m, priced.subtotal, m.kind === 'courier');
@@ -275,12 +308,13 @@ module.exports = function mount(app, { cfg, db, settings, catalog, carts, tracke
           <fieldset class="step">
             <legend><span class="step__n">3</span> Оплата</legend>
             <div class="options options--2">
-              ${payCodes.map((code) => { const p = PAY_METHODS[code]; return html`<label class="option" data-pay="${code}" data-prepay="${p.needsPrepay ? 1 : 0}">
-                <input type="radio" name="pay" value="${code}" ${form.pay === code ? raw('checked') : ''}>
+              ${payCodes.map((code) => { const p = PAY_METHODS[code]; return html`<label class="option${hasPre && !p.needsPrepay ? ' is-off' : ''}" data-pay="${code}" data-prepay="${p.needsPrepay ? 1 : 0}">
+                <input type="radio" name="pay" value="${code}" ${form.pay === code ? raw('checked') : ''} ${hasPre && !p.needsPrepay ? raw('disabled') : ''}>
                 <span class="option__ic">${icon(p.icon)}</span>
                 <span class="option__t"><b>${p.title}</b><small>${p.hint}</small></span></label>`; })}
             </div>
             <p class="hint" data-pay-hint hidden>Для доставки транспортной компанией нужна предоплата: СБП, карта или перевод.</p>
+            ${hasPre ? html`<p class="hint">Товар под заказ - только по предоплате: СБП, карта или перевод.</p>` : ''}
           </fieldset>
 
           <fieldset class="step">
@@ -294,13 +328,14 @@ module.exports = function mount(app, { cfg, db, settings, catalog, carts, tracke
         <aside class="summary summary--sticky">
           <h2>Ваш заказ</h2>
           <ul class="mini">
-            ${lines.map((l) => html`<li><img src="${photoUrl(l.model.cover, 360)}" alt="" width="64" height="64" loading="lazy"><div><b>${l.model.title}</b><span>${l.size.size ? 'Размер ' + l.size.label + ' · ' : ''}${l.qty} шт.</span></div><i>${rub(l.sum)}</i></li>`)}
+            ${lines.map((l) => html`<li><img src="${photoUrl(l.model.cover, 360)}" alt="" width="64" height="64" loading="lazy"><div><b>${l.model.title}</b><span>${l.size.size ? 'Размер ' + l.size.label + ' · ' : ''}${l.preorder ? 'под заказ · ' : ''}${l.qty} шт.</span></div><i>${rub(l.sum)}</i></li>`)}
           </ul>
           <dl class="sumrows">
             <dt>Товары</dt><dd data-sum-sub data-value="${priced.subtotal}">${rub(priced.subtotal)}</dd>
             ${loy.discount ? html`<dt>Скидка ${loy.pct}%</dt><dd class="sumrows__disc" data-sum-discount data-value="${loy.discount}">−${rub(loy.discount)}</dd>` : ''}
             <dt>Доставка</dt><dd data-sum-delivery>${selQ.price ? rub(selQ.price) : 'Бесплатно'}</dd>
-            <dt class="sumrows__total">Итого</dt><dd class="sumrows__total" data-sum-total>${rub(priced.subtotal - loy.discount + selQ.price)}</dd>
+            ${hasPre && Number(pre.expressFee) ? html`<dt data-sum-pre-row ${preFee ? '' : raw('hidden')}>Экспресс под заказ</dt><dd data-sum-pre ${preFee ? '' : raw('hidden')}>${rub(Number(pre.expressFee))}</dd>` : ''}
+            <dt class="sumrows__total">Итого</dt><dd class="sumrows__total" data-sum-total>${rub(priced.subtotal - loy.discount + selQ.price + preFee)}</dd>
           </dl>
           ${inviteHint(ctx)}
           <button class="btn btn--lg btn--block" type="submit" data-submit>Оформить заказ</button>
@@ -445,6 +480,13 @@ module.exports = function mount(app, { cfg, db, settings, catalog, carts, tracke
       try {
         const ext = await carrierExt(d.methods.find((x) => x.code === form.delivery && x.active), form, lines, subtotal);
         data = validateCheckout(form, d.methods, d.points, subtotal, ext, await payments.methods());
+        if (lines.some((l) => l.preorder)) {
+          if (!PAY_METHODS[data.pay].needsPrepay) throw new OrderError('Товар под заказ оплачивается заранее: выберите СБП, карту или перевод');
+          const pre = req.ctx.settings.preorder || {};
+          data.preorder = form.pre_speed === 'express' ? 'express' : 'normal';
+          data.preorderFee = data.preorder === 'express' ? Number(pre.expressFee) || 0 : 0;
+          data.preorderTitle = data.preorder === 'express' ? `Экспресс: ${pre.express}` : `Обычная доставка: ${pre.normal}`;
+        }
       } catch (e) {
         if (!(e instanceof OrderError)) throw e;
         return renderCheckout(req, res, { form, error: e.message, status: 422 });
@@ -495,7 +537,7 @@ module.exports = function mount(app, { cfg, db, settings, catalog, carts, tracke
           <div class="cartlist">
             ${o.items.map((i) => html`<article class="cartline cartline--static">
               <span class="cartline__img">${i.photo_id ? html`<img src="${photoUrl(i.photo_id, 360)}" alt="" width="360" height="360" loading="lazy">` : ''}</span>
-              <div class="cartline__info"><span class="cartline__title">${i.title}</span><p class="muted">${i.type}</p><p class="cartline__size">${i.size ? html`Размер: <b>${i.size}</b> · ` : ''}${i.qty} шт.</p></div>
+              <div class="cartline__info"><span class="cartline__title">${i.title}</span><p class="muted">${i.type}</p><p class="cartline__size">${i.size ? html`Размер: <b>${i.size}</b> · ` : ''}${i.preorder ? html`<span class="preorder">под заказ</span> · ` : ''}${i.qty} шт.</p></div>
               <div class="cartline__sum"><b>${rub(Number(i.price) * i.qty)}</b></div></article>`)}
           </div>
           <aside class="summary">
@@ -504,6 +546,7 @@ module.exports = function mount(app, { cfg, db, settings, catalog, carts, tracke
               <dt>Товары</dt><dd>${rub(o.subtotal)}</dd>
               ${Number(o.discount) > 0 ? html`<dt>Скидка ${Number(o.discount_pct)}%</dt><dd class="sumrows__disc">−${rub(o.discount)}</dd>` : ''}
               <dt>${o.delivery_title}</dt><dd>${Number(o.delivery_cost) ? rub(o.delivery_cost) : 'Бесплатно'}</dd>
+              ${o.preorder ? html`<dt>Под заказ: ${o.preorder}</dt><dd>${Number(o.preorder_fee) ? rub(o.preorder_fee) : 'без доплаты'}</dd>` : ''}
               <dt class="sumrows__total">Итого</dt><dd class="sumrows__total">${rub(o.total)}</dd>
             </dl>
             <dl class="facts">

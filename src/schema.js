@@ -380,6 +380,17 @@ const SCHEMA = [
      removed_at TIMESTAMPTZ,
      added_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
    )`,
+  // Обувь под заказ: размер, которого нет в наличии (номер в корзине = PRE_BASE + id, src/ext.js), и срок с доплатой в заказе
+  `CREATE TABLE IF NOT EXISTS webshop.preorder_sizes (
+     id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     model_key TEXT NOT NULL,
+     size TEXT NOT NULL,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     UNIQUE (model_key, size)
+   )`,
+  `ALTER TABLE webshop.order_items ADD COLUMN IF NOT EXISTS preorder BOOLEAN NOT NULL DEFAULT FALSE`,
+  `ALTER TABLE webshop.orders ADD COLUMN IF NOT EXISTS preorder TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE webshop.orders ADD COLUMN IF NOT EXISTS preorder_fee NUMERIC(10,2) NOT NULL DEFAULT 0`,
 ];
 
 module.exports = { SCHEMA };

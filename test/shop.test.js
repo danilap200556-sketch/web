@@ -73,7 +73,7 @@ test('карточка модели: размеры, наличие, 404 для 
   assert.equal(r.status, 200);
   assert.match(r.text, /Panda/);
   assert.match(r.text, /name="pid" value="\d+"[^>]*data-size-label="41"/);
-  assert.match(r.text, /disabled[^>]*data-size-label="43"/, 'раскупленный размер недоступен');
+  assert.match(r.text, /value="pre:43"[^>]*data-size-label="43"[^>]*data-pre="1"/, 'раскупленный размер обуви - под заказ');
   assert.match(r.text, /application\/ld\+json/);
   assert.equal((await c.get('/p/np-1')).status, 404, 'без фото');
   assert.equal((await c.get('/p/net-takoj')).status, 404);

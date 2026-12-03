@@ -4,7 +4,7 @@ const { RESERVING, queueFilter } = require('./catalog');
 const { quote, cityAllowed, PAY_METHODS } = require('./delivery');
 const { normalizePhone, isEmail, str } = require('./util');
 const { computeDiscount } = require('./loyalty');
-const { isExtPid, isOwnPid } = require('./ext');
+const { isExtPid, isOwnPid, isPrePid } = require('./ext');
 const { freeMap } = require('./own');
 
 class OrderError extends Error {}
@@ -96,7 +96,8 @@ async function createOrder(db, { form, priced, catalog, idemKey, vid, sid, sourc
       if (dup.rows[0]) return { number: dup.rows[0].number, token: dup.rows[0].token, repeated: true };
     }
     // Со склада проверяем остаток по базе склада; товары партнёра проверены выше; свои товары - по остатку сайта (поступило минус проданное)
-    const stockLines = lines.filter((l) => !isExtPid(l.pid) && !isOwnPid(l.pid));
+    // Размеры под заказ (isPrePid) не со склада: остаток не проверяется
+    const stockLines = lines.filter((l) => !isExtPid(l.pid) && !isOwnPid(l.pid) && !isPrePid(l.pid));
     const ids = stockLines.map((l) => l.pid);
     const avail = await c.query(
       `SELECT p.id,
@@ -127,22 +128,24 @@ async function createOrder(db, { form, priced, catalog, idemKey, vid, sid, sourc
     const subtotal = lines.reduce((a, l) => a + l.sum, 0);
     const d = form.delivery;
     const discount = account && account.pct > 0 ? computeDiscount(lines, account.pct, account.rules).discount : 0;
-    const total = subtotal - discount + form.deliveryCost;
+    const preFee = Number(form.preorderFee) || 0;
+    const total = subtotal - discount + form.deliveryCost + preFee;
     const ins = await c.query(
       `INSERT INTO webshop.orders (number, token, idem_key, customer_id, name, phone, email, delivery_code, delivery_title, delivery_kind,
                                 delivery_city, delivery_address, delivery_point, delivery_door, delivery_cost, pay_method, subtotal, total,
-                                comment, vid, sid, source, delivery_meta, discount, discount_pct, discount_note)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26) RETURNING id`,
+                                comment, vid, sid, source, delivery_meta, discount, discount_pct, discount_note, preorder, preorder_fee)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28) RETURNING id`,
       [number, token, idemKey || null, customerId, form.name, form.phone, form.email, d.code, d.title, d.kind,
         form.city, form.address, form.point, form.door, form.deliveryCost, form.pay, subtotal, total, form.comment, vid || '', sid || '', source || '',
-        form.meta ? JSON.stringify(form.meta) : null, discount, discount ? account.pct : 0, discount ? account.note : '']);
+        form.meta ? JSON.stringify(form.meta) : null, discount, discount ? account.pct : 0, discount ? account.note : '',
+        form.preorderTitle || '', preFee]);
     const orderId = ins.rows[0].id;
     for (const l of lines) {
       await c.query(
-        `INSERT INTO webshop.order_items (order_id, product_id, sku, model_key, title, type, size, photo_id, price, qty)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+        `INSERT INTO webshop.order_items (order_id, product_id, sku, model_key, title, type, size, photo_id, price, qty, preorder)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
         [orderId, l.pid, l.size.sku, l.model.key, l.model.title + (l.model.colorway ? ` «${l.model.colorway}»` : ''), l.model.type,
-          l.size.size ? l.size.label : '', l.model.cover || null, l.price, l.qty]);
+          l.size.size ? l.size.label : '', l.model.cover || null, l.price, l.qty, Boolean(l.preorder)]);
     }
     await c.query("INSERT INTO webshop.order_events (order_id, kind, text) VALUES ($1, 'status', 'Заказ оформлен на сайте')", [orderId]);
     if (notifier) await notifier.enqueue(c, orderId); // уведомление в той же транзакции: заказ без него не появится

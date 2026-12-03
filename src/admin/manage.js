@@ -11,14 +11,27 @@ const { SOCIALS, socialUrl, BADGES, DEFAULT_BADGES, mapFor } = require('../site'
 const KIND = { pickup: 'Самовывоз', courier: 'Курьер', tc: 'Транспортная компания' };
 const money = (v) => { const n = parseFloat(String(v ?? '').replace(',', '.').replace(/\s/g, '')); return Number.isFinite(n) && n >= 0 ? Math.min(n, 1e7) : 0; };
 
-module.exports = function mount({ db, auth, render, fmt, router, settings, delivery, notifier, carriers, cfg, payments, sms, mail, bot }) {
+module.exports = function mount({ db, auth, render, fmt, router, settings, delivery, notifier, carriers, cfg, payments, sms, mail, bot, catalog }) {
   // ---------- Доставка и оплата ----------
   router.get('/delivery', auth.require('delivery'), async (req, res, next) => {
     try {
       delivery.invalidate();
       const d = await delivery.all();
       const tcs = d.methods.filter((m) => m.kind === 'tc');
+      const pre = { ...settings.defaults.preorder, ...((await settings.get()).preorder || {}) };
       const body = html`
+      <section class="card card--pad">
+        <header class="card__h"><div><h2>Обувь под заказ</h2>
+          <p class="muted">На карточке обуви показывается вся размерная сетка бренда (сетка - в «Автовыкладка» → «Размерная сетка для постов»). Размеры, которых нет в наличии, можно заказать
+            «под заказ» по той же цене, только с предоплатой. При оформлении покупатель выбирает срок: обычная доставка или экспресс с доплатой.</p></div></header>
+        <form method="post" action="/admin/delivery/preorder" class="mform__grid">${req.adminCsrf}
+          <label class="check field--wide"><input type="checkbox" name="enabled" ${pre.enabled ? 'checked' : ''}><span>Продавать обувь под заказ</span></label>
+          <label class="field">Обычная доставка, срок<input name="normal" value="${pre.normal}" maxlength="40" placeholder="25-35 дней"></label>
+          <label class="field">Экспресс, срок<input name="express" value="${pre.express}" maxlength="40" placeholder="7-14 дней"></label>
+          <label class="field">Доплата за экспресс, ₽<input name="expressFee" value="${pre.expressFee}" inputmode="numeric" maxlength="7"></label>
+          <div class="mform__foot"><button class="btn btn--primary" type="submit">Сохранить</button></div>
+        </form>
+      </section>
       <section class="card card--pad">
         <header class="card__h"><div><h2>Расчёт по API</h2><p class="muted">Транспортные компании могут считать цену и срок доставки онлайн: покупатель выбирает город и пункт выдачи из списка, цену считает сервер. Если API недоступен, действует фиксированная цена из настроек ниже.</p></div></header>
         <ul class="apilist">${tcs.map((m) => html`<li><b>${m.title}</b>
@@ -72,6 +85,22 @@ module.exports = function mount({ db, auth, render, fmt, router, settings, deliv
         <p>Сейчас доступны два способа: <b>онлайн (картой или по СБП)</b> - менеджер присылает ссылку на оплату после подтверждения заказа, и <b>при получении</b> - для самовывоза и курьера. Для транспортных компаний сайт требует предоплату.</p>
         <p class="muted">Автоматическая оплата на сайте (эквайринг) подключается отдельно: нужны договор с банком или платёжным сервисом и ключи доступа.</p></section>`;
       await render(req, res, 'delivery', { title: 'Доставка и оплата', body });
+    } catch (e) { next(e); }
+  });
+
+  router.post('/delivery/preorder', auth.require('delivery'), async (req, res, next) => {
+    try {
+      const fee = String(req.body.expressFee ?? '').replace(/[\s ₽]/g, '');
+      const normal = String(req.body.normal || '').trim().slice(0, 40);
+      const express = String(req.body.express || '').trim().slice(0, 40);
+      if (!/^\d{1,6}$/.test(fee)) res.flash('err', 'Доплата за экспресс: целое число рублей, например 3000 (0 - без доплаты)');
+      else if (!normal || !express) res.flash('err', 'Укажите сроки обычной доставки и экспресса, например «25-35 дней» и «7-14 дней»');
+      else {
+        await settings.set({ preorder: { enabled: req.body.enabled === 'on', normal, express, expressFee: Number(fee) } });
+        catalog.invalidate();
+        res.flash('ok', 'Сохранено');
+      }
+      res.redirect('/admin/delivery');
     } catch (e) { next(e); }
   });
 

@@ -148,6 +148,7 @@ function createPayments({ db, cfg, settings, notifier, fetchImpl = fetch }) {
     if (!a.taxation) return null;
     const tax = a.tax || 'none';
     const items = o.items.map((i) => ({ Name: clean(`${i.title}${i.size ? ', ' + i.size : ''}`, 128), Price: kop(i.price), Quantity: i.qty, Amount: kop(i.price) * i.qty, Tax: tax, PaymentMethod: 'full_payment', PaymentObject: 'commodity' }));
+    if (Number(o.preorder_fee) > 0) items.push({ Name: 'Экспресс-доставка под заказ', Price: kop(o.preorder_fee), Quantity: 1, Amount: kop(o.preorder_fee), Tax: tax, PaymentMethod: 'full_payment', PaymentObject: 'service' });
     if (Number(o.delivery_cost) > 0) items.push({ Name: 'Доставка', Price: kop(o.delivery_cost), Quantity: 1, Amount: kop(o.delivery_cost), Tax: tax, PaymentMethod: 'full_payment', PaymentObject: 'service' });
     const contact = o.email ? { Email: o.email } : { Phone: `+${String(o.phone).replace(/\D/g, '')}` };
     return { ...contact, Taxation: a.taxation, Items: items };

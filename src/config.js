@@ -125,6 +125,9 @@ function load(env = process.env) {
       // Автовыкладка в канал: свой бот (например, прежний бот автопостинга). Пусто - публикует бот сайта (TELEGRAM_BOT_TOKEN).
       // Этот токен сайт не опрашивает (только публикует), поэтому его можно взять у бота, который работает где-то ещё.
       autopostToken: (env.AUTOPOST_BOT_TOKEN || '').trim(),
+      // Адрес посредника для Telegram (файл tg-relay.php на другом хостинге), если с этого сервера Telegram недоступен:
+      // https://домен/путь/tg-relay.php/СЕКРЕТ. Пусто - напрямую (TELEGRAM_API_URL или api.telegram.org).
+      autopostApi: (env.AUTOPOST_API_URL || '').trim().replace(/\/+$/, ''),
     },
     db: {
       host: env.DB_HOST || 'localhost',

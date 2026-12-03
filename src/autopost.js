@@ -46,7 +46,8 @@ function sizeLine(m, s, st) {
 
 function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, log = console, now = () => new Date() }) {
   const token = cfg.notify.autopostToken || cfg.notify.telegramToken || '';
-  const api = cfg.notify.telegramApi;
+  const api = cfg.notify.autopostApi || cfg.notify.telegramApi;
+  const viaRelay = Boolean(cfg.notify.autopostApi);
   const tz = cfg.tz || 'Europe/Moscow';
   const ownToken = Boolean(cfg.notify.autopostToken);
   const state = { timer: null, running: false, lastTry: 0 };
@@ -54,10 +55,19 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
   const base = () => cfg.publicUrl || '';
 
   async function call(method, body, { form = false } = {}) {
-    const res = await fetchImpl(`${api}/bot${token}/${method}`, form ? { method: 'POST', body } : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    let res;
+    try {
+      res = await fetchImpl(`${api}/bot${token}/${method}`, { method: 'POST', signal: AbortSignal.timeout(60_000), ...(form ? { body } : { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }) });
+    } catch (e) {
+      // «fetch failed» ничего не объясняет: причина - в e.cause (нет связи, адрес не найден, таймаут)
+      const c = e.cause || {};
+      const code = c.code || (Array.isArray(c.errors) && c.errors[0] && c.errors[0].code) || (e.name === 'TimeoutError' ? 'таймаут' : '') || '';
+      throw new Error(scrub(`нет связи с ${viaRelay ? 'посредником (AUTOPOST_API_URL)' : 'Telegram'}${code ? ` (${code})` : ''}.`
+        + (viaRelay ? ' Проверьте адрес посредника и что файл tg-relay.php лежит на хостинге.' : ' Если с этого сервера Telegram недоступен, публикуйте через посредника: AUTOPOST_API_URL (см. раздел «Автовыкладка»).')));
+    }
     let j = null;
     try { j = await res.json(); } catch { j = null; }
-    if (!res.ok || !j || !j.ok) throw new Error(scrub((j && j.description) || `Telegram ответил ${res.status}`));
+    if (!res.ok || !j || !j.ok) throw new Error(scrub((j && j.description) || `${viaRelay ? 'Посредник' : 'Telegram'} ответил ${res.status}${viaRelay && res.status === 403 ? ': неверный секрет или бот в адресе посредника' : ''}`));
     return j.result;
   }
 
@@ -208,6 +218,7 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
   return {
     enabled: () => Boolean(token),
     ownToken,
+    viaRelay,
     KINDS,
     kindOf,
     conf,

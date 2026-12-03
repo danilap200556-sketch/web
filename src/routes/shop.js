@@ -287,6 +287,7 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
   function titleFor(c) {
     if (c.q) return `Поиск: «${c.q}»`;
     if (c.sale && !c.types.length && !c.brands.length && !c.dept) return 'Скидки';
+    if (c.brands.length === 1 && c.lines.length === 1 && c.lines[0].startsWith(`${c.brands[0]}|`)) return `${c.brands[0]} ${c.lines[0].split('|')[1]}`;
     if (c.brands.length === 1 && !c.types.length) return c.brands[0];
     if (c.types.length === 1 && !c.brands.length) return c.types[0];
     if (c.brands.length === 1 && c.types.length === 1) return `${c.brands[0]}: ${c.types[0]}`;
@@ -378,6 +379,7 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
     };
     c.types.forEach((t) => chip(t, 'type', t));
     c.brands.forEach((b) => chip(b, 'brand', b));
+    c.lines.forEach((l) => chip(c.brands.length > 1 ? l.replace('|', ' ') : l.split('|')[1] || l, 'line', l));
     c.sizes.forEach((s) => chip('Размер ' + s, 'size', s));
     const SPEC_CHIP = { ram: (v) => `ОЗУ ${v}`, chip: (v) => `Чип ${v}`, case: (v) => `Корпус ${v}`, screen: (v) => `Экран ${v}` };
     for (const sf of SPEC_FACETS) c[sf.crit].forEach((v) => chip((SPEC_CHIP[sf.param] || ((x) => x))(v), sf.param, v));
@@ -399,7 +401,7 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
         <div class="catalog__tools">
           <button class="btn btn--ghost btn--sm filters-open" type="button" data-filters-open>${icon('sliders')} Фильтры${chips.length ? html` <b class="dot">${chips.length}</b>` : ''}</button>
           <form method="get" action="/catalog" class="sort" data-autosubmit>
-            ${hidden('q', c.q)}${hidden('dept', c.dept)}${c.types.map((t) => hidden('type', t))}${c.brands.map((b) => hidden('brand', b))}${c.sizes.map((s) => hidden('size', s))}${hidden('min', c.min)}${hidden('max', c.max)}${!c.inStock ? hidden('all', '1') : ''}${c.sale ? hidden('sale', '1') : ''}${SPEC_FACETS.map((sf) => c[sf.crit].map((v) => hidden(sf.param, v)))}
+            ${hidden('q', c.q)}${hidden('dept', c.dept)}${c.types.map((t) => hidden('type', t))}${c.brands.map((b) => hidden('brand', b))}${c.lines.map((l) => hidden('line', l))}${c.sizes.map((s) => hidden('size', s))}${hidden('min', c.min)}${hidden('max', c.max)}${!c.inStock ? hidden('all', '1') : ''}${c.sale ? hidden('sale', '1') : ''}${SPEC_FACETS.map((sf) => c[sf.crit].map((v) => hidden(sf.param, v)))}
             <label><span class="sort__t">Сортировка</span>
               <select name="sort" aria-label="Сортировка">
                 ${[['popular', 'Сначала популярные'], ['new', 'Новинки'], ['discount', 'Больше скидка'], ['price_asc', 'Подешевле'], ['price_desc', 'Подороже']].map(([v, t]) => html`<option value="${v}" ${c.sort === v ? raw('selected') : ''}>${t}</option>`)}
@@ -424,6 +426,8 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
               <a class="sizelink" href="/razmery">Таблица размеров</a></details>` : ''}
             ${brandsShown.length ? html`<details class="fgroup" open><summary>Бренд</summary>
               <div class="fgroup__body fgroup__body--scroll">${brandsShown.map(([b, n]) => html`<label class="check"><input type="checkbox" name="brand" value="${b}" ${c.brands.includes(b) ? raw('checked') : ''}><span>${b}</span><i>${n}</i></label>`)}</div></details>` : ''}
+            ${f.lines && (f.lines.length > 1 || c.lines.length) ? html`<details class="fgroup" open><summary>Модель${c.brands.length === 1 ? ` ${c.brands[0]}` : ''}</summary>
+              <div class="fgroup__body fgroup__body--scroll">${f.lines.map(([l, n]) => { const [b, name] = l.split('|'); return html`<label class="check"><input type="checkbox" name="line" value="${l}" ${c.lines.includes(l) ? raw('checked') : ''}><span>${name}${c.brands.length > 1 ? html` <small class="muted">${b}</small>` : ''}</span><i>${n}</i></label>`; })}</div></details>` : ''}
             ${c.dept === DEPARTMENTS.electronics.slug ? SPEC_FACETS.map((sf) => {
               const vals = f.specs[sf.param] || [];
               if (sf.param === 'model' && !c.fams.length) return '';            // модели всех линеек сразу - слишком длинный список

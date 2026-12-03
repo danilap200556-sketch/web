@@ -15,6 +15,20 @@ function chartOfModel(m, chartsText) {
   return parseCharts(chartsText).charts.find((c) => c.kw.some((k) => hay.includes(k))) || null;
 }
 
+// US / RU / см для размера EU по сетке: точное совпадение, иначе ближайший размер сетки не дальше 0,5 (при равенстве - больший)
+function convert(eu, chart) {
+  if (!chart || !Number.isFinite(eu)) return null;
+  let best = null;
+  for (const r of chart.rows) { const d = Math.abs(r.eu - eu); if (d <= 0.5 && (!best || d < best.d - 1e-9 || (Math.abs(d - best.d) < 1e-9 && r.eu > best.r.eu))) best = { r, d }; }
+  return best ? { us: best.r.us, ru: best.r.ru || String(Math.floor(eu) - 1), cm: best.r.cm } : null;
+}
+
+// Сетка для фильтра «Размер» в каталоге: выбран один бренд с сеткой - его сетка, иначе сетка Nike (самая частая)
+function chartForFilter(brands, chartsText) {
+  const one = brands.length === 1 ? chartOfModel({ brand: brands[0] }, chartsText) : null;
+  return one || chartOfModel({ brand: 'nike' }, chartsText) || parseCharts(chartsText).charts[0] || null;
+}
+
 // Можно ли заказать модель «под заказ»: обувь сайта (склад или свой товар, не партнёр), видимая, с ценой
 const preorderable = (m, pre) => Boolean(pre && pre.enabled && m.dept === 'shoes' && !m.ext && !m.hidden && m.price > 0);
 
@@ -61,4 +75,4 @@ const preSize = (m, row) => ({
   qty: PRE_QTY, price: m.price, order: sizeOrder(row.size), preorder: true,
 });
 
-module.exports = { grid, chartOfModel, preorderable, preSize, PRE_QTY };
+module.exports = { grid, chartOfModel, chartForFilter, convert, preorderable, preSize, PRE_QTY };

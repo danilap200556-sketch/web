@@ -80,6 +80,20 @@ test.describe('обувь под заказ на сайте', () => {
     assert.doesNotMatch((await client(shop.base).get('/p/hd-1')).text, /pre:/, 'одежда не под заказ');
   });
 
+  test('каталог: фильтр «Размер» - только размеры в наличии, вкладки EU / US / RU / СМ по сетке бренда; при наведении - только наличие', async () => {
+    const page = (await client(shop.base).get('/catalog?dept=obuv')).text;
+    const filter = page.slice(page.indexOf('data-sizesys-scope'), page.indexOf('Таблица размеров', page.indexOf('data-sizesys-scope')));
+    assert.match(filter, />US<\/button>/);
+    assert.match(filter, /value="40.5"/);
+    assert.doesNotMatch(filter, /value="42"/, 'раскупленный 42 - не в фильтре');
+    assert.doesNotMatch(filter, /value="36"/, 'размер «под заказ» - не в фильтре');
+    assert.match(filter, /data-eu="40.5" data-us="7.5" data-ru="39" data-cm="25.5"/, 'без выбранного бренда - по сетке Nike');
+    const adidas = (await client(shop.base).get('/catalog?dept=obuv&brand=adidas')).text;
+    assert.match(adidas, /data-eu="40.5" data-us="7.5" data-ru="39" data-cm="25.1"/, 'выбран adidas - сетка adidas');
+    const quick = (page.match(/<span class="card__quick"[^]*?<\/span>/) || [''])[0];
+    assert.doesNotMatch(quick, />42</, 'при наведении на карточку - только размеры в наличии');
+  });
+
   test('корзина: размер под заказ кладётся по цене модели и помечен; чужой размер и выключенная настройка - отказ', async () => {
     const c = client(shop.base);
     let r = await addJson(c, { pid: 'pre:42', mk: 'JI2003' });

@@ -7,7 +7,8 @@ const { SEASONS, heroFor, seasonPicks } = require('../seasons');
 const { card, pagination, photoUrl, countLabel, priceBlock, favBtn, favSlugs, telegramUrl, mapBlock, SEASON_ICON } = require('../shopviews');
 const { socialList, renderText } = require('../site');
 const { guideBlock, guidePage, sizeGuideButton } = require('../sizecharts');
-const { grid } = require('../sizegrid');
+const { grid, chartForFilter, convert } = require('../sizegrid');
+const { parseEu } = require('../sizecharts');
 const { quote, PAY_METHODS } = require('../delivery');
 
 const SIZES_QUICK = ['36', '37', '38', '39', '40', '41', '42', '43', '44', '45', '46'];
@@ -387,6 +388,8 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
     const h1 = titleFor(c);
     const hidden = (name, v) => (v ? html`<input type="hidden" name="${name}" value="${v}">` : '');
     const brandsShown = f.brands.slice(0, 40);
+    // Фильтр «Размер»: подписи US / RU / см по сетке выбранного бренда (или Nike), как на карточке обуви
+    const fchart = chartForFilter(c.brands, ((ctx.settings || {}).autopost || {}).charts);
     const st = catalog.stats();
     const body = html`
     <section class="wrap catalog">
@@ -414,8 +417,10 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
             ${hidden('q', c.q)}${hidden('dept', c.dept)}${hidden('sort', c.sort !== 'popular' ? c.sort : '')}
             ${f.types.length > 1 ? html`<details class="fgroup" open><summary>Тип</summary>
               <div class="fgroup__body">${f.types.map(([t, n]) => html`<label class="check"><input type="checkbox" name="type" value="${t}" ${c.types.includes(t) ? raw('checked') : ''}><span>${t}</span><i>${n}</i></label>`)}</div></details>` : ''}
-            ${f.sizes.length ? html`<details class="fgroup" open><summary>Размер</summary>
-              <div class="fgroup__body sizes">${f.sizes.map(([s, n]) => html`<label class="size" title="${n} ${plural(n, 'модель', 'модели', 'моделей')}"><input type="checkbox" name="size" value="${s}" ${c.sizes.includes(s) ? raw('checked') : ''}><span>${s}</span></label>`)}</div>
+            ${f.sizes.length ? html`<details class="fgroup" open data-sizesys-scope><summary>Размер</summary>
+              ${fchart && f.sizes.some(([s]) => Number.isFinite(parseEu(s))) ? html`<div class="sizesys sizesys--sm" role="tablist" aria-label="Система размеров">${[['eu', 'EU'], ['us', 'US'], ['ru', 'RU'], ['cm', 'СМ']].map(([k, t], i) => html`<button type="button" role="tab" class="sizesys__b${i ? '' : ' is-active'}" data-size-sys="${k}" aria-selected="${i ? 'false' : 'true'}">${t}</button>`)}</div>
+              <p class="sizesys__note muted" data-sizesys-note hidden>US, RU и см - по сетке ${fchart.name}; у других брендов могут отличаться на пол-размера</p>` : ''}
+              <div class="fgroup__body sizes">${f.sizes.map(([s, n]) => { const v = convert(parseEu(s), fchart); return html`<label class="size" title="${n} ${plural(n, 'модель', 'модели', 'моделей')}"><input type="checkbox" name="size" value="${s}" ${c.sizes.includes(s) ? raw('checked') : ''}><span data-sz data-eu="${s}" data-us="${v ? v.us : ''}" data-ru="${v ? v.ru : ''}" data-cm="${v ? v.cm : ''}">${s}</span></label>`; })}</div>
               <a class="sizelink" href="/razmery">Таблица размеров</a></details>` : ''}
             ${brandsShown.length ? html`<details class="fgroup" open><summary>Бренд</summary>
               <div class="fgroup__body fgroup__body--scroll">${brandsShown.map(([b, n]) => html`<label class="check"><input type="checkbox" name="brand" value="${b}" ${c.brands.includes(b) ? raw('checked') : ''}><span>${b}</span><i>${n}</i></label>`)}</div></details>` : ''}

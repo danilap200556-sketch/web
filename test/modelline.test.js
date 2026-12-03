@@ -30,6 +30,9 @@ test.describe('фильтр «Модель» в каталоге', () => {
     await addProduct(shop.db, { sku: 'AF-1_42', name: "Кроссовки Nike Air Force 1 '07 White", price: 10990, qty: 1 });
     await addProduct(shop.db, { sku: 'SB-1_40', name: 'Кроссовки adidas Samba OG Cloud White', price: 13990, qty: 1 });
     await addProduct(shop.db, { sku: 'GZ-1_40', name: 'Кроссовки adidas Gazelle Indoor Blue', price: 12990, qty: 1 });
+    await addProduct(shop.db, { sku: 'AJ-1_42', name: 'Кроссовки Nike Air Jordan 1 Low SE Medium Olive', price: 14990, qty: 1 });
+    await addProduct(shop.db, { sku: 'AJ-2_43', name: 'Кроссовки Jordan 1 Low Panda', price: 13990, qty: 1 });
+    await addProduct(shop.db, { sku: 'AJ-4_44', name: 'Кроссовки Air Jordan 4 Retro Military Black', price: 21990, qty: 1 });
   });
   test.after(async () => { await shop.stop(); });
 
@@ -54,5 +57,15 @@ test.describe('фильтр «Модель» в каталоге', () => {
     const two = (await client(shop.base).get('/catalog?dept=obuv&brand=Nike&brand=adidas&line=Nike%7CDunk%20Low')).text;
     assert.equal(titles(two).length, 4, 'Dunk Low и все adidas');
     assert.match(two, /<span>Samba <small class="muted">adidas<\/small><\/span>/);
+  });
+
+  test('Nike со словом Jordan - в бренде Jordan; линейки «Jordan 1 Low», «Jordan 4»', async () => {
+    const nike = (await client(shop.base).get('/catalog?dept=obuv&brand=Nike')).text;
+    assert.ok(!titles(nike).some((t) => /Jordan/.test(t)), titles(nike).join());
+    assert.doesNotMatch(nike, /value="Nike\|Air Jordan/);
+    const jordan = (await client(shop.base).get('/catalog?dept=obuv&brand=Jordan')).text;
+    assert.equal(titles(jordan).length, 3);
+    assert.match(jordan, /value="Jordan\|Jordan 1 Low"[^>]*><span>Jordan 1 Low<\/span><i>2<\/i>/);
+    assert.match(jordan, /value="Jordan\|Jordan 4"[^>]*><span>Jordan 4<\/span><i>1<\/i>/);
   });
 });

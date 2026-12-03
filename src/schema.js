@@ -391,6 +391,23 @@ const SCHEMA = [
   `ALTER TABLE webshop.order_items ADD COLUMN IF NOT EXISTS preorder BOOLEAN NOT NULL DEFAULT FALSE`,
   `ALTER TABLE webshop.orders ADD COLUMN IF NOT EXISTS preorder TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE webshop.orders ADD COLUMN IF NOT EXISTS preorder_fee NUMERIC(10,2) NOT NULL DEFAULT 0`,
+  // Прайс электроники в Telegram-канале (src/pricebot.js): какие посты опубликованы (раздел, часть, номер сообщения) и их текст (hash) - чтобы править, а не выкладывать заново
+  `CREATE TABLE IF NOT EXISTS webshop.pricebot_posts (
+     chat TEXT NOT NULL,
+     group_key TEXT NOT NULL,
+     part INTEGER NOT NULL,
+     message_id BIGINT NOT NULL,
+     hash TEXT NOT NULL DEFAULT '',
+     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     PRIMARY KEY (chat, group_key, part)
+   )`,
+  `CREATE TABLE IF NOT EXISTS webshop.pricebot_log (
+     id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     ok BOOLEAN NOT NULL,
+     manual BOOLEAN NOT NULL DEFAULT FALSE,
+     summary TEXT NOT NULL DEFAULT ''
+   )`,
 ];
 
 module.exports = { SCHEMA };

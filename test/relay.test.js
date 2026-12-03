@@ -72,7 +72,7 @@ test('посредник tg-relay.php: пост проходит до Telegram, 
     assert.equal(bad.status, 403);
     const other = await fetch(`${relay}/bot999:TEST-token-abcdefghijklmnopqrstuvwxyz0123/sendMessage`, { method: 'POST', body: '{}' });
     assert.equal(other.status, 403);
-    const method = await fetch(`${relay}/bot${TOKEN}/deleteMessage`, { method: 'POST', body: '{}' });
+    const method = await fetch(`${relay}/bot${TOKEN}/setWebhook`, { method: 'POST', body: '{}' });
     assert.equal(method.status, 403, 'только команды публикации');
     assert.equal(calls.length, n);
   } finally {

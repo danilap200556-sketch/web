@@ -15,6 +15,7 @@ const NAV = [
   { key: 'showcase', href: '/admin/showcase', icon: 'palette', title: 'Витрина и каталог' },
   { key: 'pages', href: '/admin/pages', icon: 'copy', title: 'Страницы' },
   { key: 'autopost', href: '/admin/autopost', icon: 'send', title: 'Автовыкладка' },
+  { key: 'pricebot', href: '/admin/pricebot', icon: 'send', title: 'Прайс электроники' },
   { key: 'own', href: '/admin/own', icon: 'box', title: 'Свои товары' },
   { key: 'electronics', href: '/admin/electronics', icon: 'chip', title: 'Электроника' },
   { key: 'delivery', href: '/admin/delivery', icon: 'truck', title: 'Доставка и оплата' },

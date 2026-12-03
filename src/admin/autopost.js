@@ -41,7 +41,7 @@ module.exports = function mount({ db, auth, render, router, settings, autopost, 
         <p class="muted">Сайт сам выкладывает товары в ваш Telegram-канал по расписанию: до ${st.photos} фото альбомом с водяным знаком и текст по вашему шаблону.
           Название в посте - ссылка на товар на сайте; цена и размеры берутся с сайта в момент публикации, проданные размеры в пост не попадают.</p>
         <p>${!autopost.enabled() ? chip('chip--amber', 'не задан токен бота') : st.enabled && chat ? chip('chip--green', `включено: ${st.perDay} в день, сегодня выложено ${today}`) : chip('chip--gray', 'выключено')}
-          ${autopost.enabled() ? html`<span class="muted">Публикует ${autopost.ownToken ? 'бот из AUTOPOST_BOT_TOKEN' : 'бот сайта (TELEGRAM_BOT_TOKEN)'}.</span>` : ''}</p>
+          ${autopost.enabled() ? html`<span class="muted">Публикует ${autopost.ownToken ? 'бот из AUTOPOST_BOT_TOKEN' : 'бот сайта (TELEGRAM_BOT_TOKEN)'}${autopost.viaRelay ? ', через посредника (AUTOPOST_API_URL)' : ''}.</span>` : ''}</p>
         ${!autopost.enabled() ? html`<p class="hint">Чтобы публиковать, на сервере в файле <code>.env</code> нужен токен бота: <code>AUTOPOST_BOT_TOKEN=...</code> (ваш бот автопостинга) или <code>TELEGRAM_BOT_TOKEN</code> (бот сайта). После правки пересоберите сайт.</p>` : ''}
       </section>
       <form method="post" action="/admin/autopost" class="card card--pad">${req.adminCsrf}

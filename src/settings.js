@@ -57,6 +57,7 @@ function defaults(cfg) {
       templateOne: '{название}\n\nАртикул: {артикул}\n\nЦена: {цена}\n\nДля покупки - @kicksolemanager',
       sizeLine: '{US} US / {EU} EU / {RU} RU / {CM} см',
       sizeFallback: '{EU} EU / {RU} RU',
+      charts: '',   // размерная сетка для постов (src/autopost.js, parseCharts); пусто - сетки сайта
       wm: { on: true, size: 15, bottom: 5, opacity: 100 },
     },
   };

@@ -1,4 +1,5 @@
 'use strict';
+const { DEFAULT_STOP_BRANDS } = require('./settings');
 // Каталог в памяти. Товары, фото и остатки читаются из таблиц приложения «Склад» (только чтение),
 // склеиваются в модели (см. model.js) и обновляются раз в `catalogTtl` секунд или по сигналу
 // (заказ оформлен, админ скрыл модель).
@@ -144,6 +145,13 @@ function normalizeCriteria(raw = {}) {
   };
 }
 
+// Стоп-лист брендов: слово целиком в бренде или названии, без учёта регистра («PITAKA», «Pitaka MagEZ Case»). Нет списка в настройках - список по умолчанию
+function stopBrandsRe(list) {
+  const words = (Array.isArray(list) ? list : DEFAULT_STOP_BRANDS).map((w) => String(w).trim()).filter(Boolean);
+  if (!words.length) return null;
+  return new RegExp(`(^|[^\\p{L}\\p{N}])(${words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')).join('|')})(?=$|[^\\p{L}\\p{N}])`, 'iu');
+}
+
 class Catalog {
   constructor(db, cfg, settings) {
     this.db = db;
@@ -230,6 +238,7 @@ class Catalog {
     const all = [...buildModels(rows, { reserved: resMap, sitePrices, today, showNoteSizes: Boolean(cfg.showNoteSizes) }),
       ...buildOwnModels(ownRows, { today }),
       ...buildExtModels(extRows, { markupPct: Number((cfg.electronics || {}).markupPct) || 0, showOldPrice: Boolean((cfg.electronics || {}).showOldPrice), baseUrl: this.partner ? this.partner.bases : '' })];
+    const stopRe = stopBrandsRe((cfg.electronics || {}).stopBrands);
     const models = [];
     for (const m of all) {
       const f = flagMap.get(m.key);
@@ -243,6 +252,7 @@ class Catalog {
       m.badge = (f && f.badge) || '';
       m.descriptionOverride = (f && f.description) || '';
       if (m.descriptionOverride) m.description = m.descriptionOverride;
+      if (!m.hideReason && stopRe && stopRe.test(`${m.brand || ''} ${m.fullName || ''} ${m.title || ''}`)) m.hideReason = 'stop';   // бренд из стоп-листа (PITAKA) - не на сайте
       if (!m.hideReason && cfg.requirePhoto && !m.photos.length) m.hideReason = 'no_photo';
       if (!m.hideReason && m.noteOnly) m.hideReason = 'note_only'; // все размеры с пометками в артикуле (без коробки, один кроссовок...)
       if (!m.hideReason && !m.price) m.hideReason = 'no_price'; // без цены продавать нельзя

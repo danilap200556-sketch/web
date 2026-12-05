@@ -20,7 +20,7 @@ function priceNotice(catalog) {
   const why = { missing: 'в базе нет таблицы site_prices: запустите новую версию приложения «Склад» один раз', denied: 'у пользователя сайта нет права читать site_prices: выполните grants.sql', error: 'не удалось прочитать таблицу site_prices (см. журнал сайта)' }[s.status];
   return html`<p class="hint">Цены сайта не подключены: ${why}. Пока на сайте цены склада.</p>`;
 }
-const REASON = { manual: 'Скрыта вручную', own_off: 'Скрыт в разделе «Свои товары»', no_photo: 'Нет фото', no_price: 'Нет цены', note_only: 'Только размеры с пометками (без коробки, один кроссовок...)' };
+const REASON = { stop: 'Бренд в стоп-листе (Электроника → «Не показывать бренды»)', manual: 'Скрыта вручную', own_off: 'Скрыт в разделе «Свои товары»', no_photo: 'Нет фото', no_price: 'Нет цены', note_only: 'Только размеры с пометками (без коробки, один кроссовок...)' };
 
 module.exports = function mount({ db, cfg, auth, render, router, catalog, settings, heroMedia, logo }) {
   router.get('/showcase', auth.require('showcase'), async (req, res, next) => {

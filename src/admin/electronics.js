@@ -8,6 +8,7 @@ const { photoUrl } = require('../shopviews');
 const { pager } = require('./layout');
 const { can } = require('./auth');
 const { PICKS } = require('../extmerge');
+const { DEFAULT_STOP_BRANDS } = require('../settings');
 
 const PAGE = 50;
 const MAX_PRICE = 100_000_000;
@@ -273,6 +274,8 @@ module.exports = function mount({ db, auth, render, fmt, router, settings, partn
           <span class="muted">Сайт поставщика опрашивается с паузами, поэтому полная загрузка занимает от нескольких минут до нескольких часов.</span></form>` : st.byFeed && !st.feedSet ? '' : html`<p class="muted">Включение: на сервере в <code>.env</code> уберите <code>${st.flag}=off</code> (или задайте <code>${st.flag}=on</code>) и пересоздайте контейнер.</p>`}
       </section>`;
       };
+      await catalog.ensure().catch(() => {});
+      const stopCount = (catalog.allModels || []).filter((m) => m.hideReason === 'stop').length;   // скрыто стоп-листом брендов
       const body = html`
       ${sts.map(card)}
       <section class="card card--pad">
@@ -285,6 +288,14 @@ module.exports = function mount({ db, auth, render, fmt, router, settings, partn
           <label class="field">Возврат, дней <small class="muted">(под ценой: «Возврат N дней»)</small><input name="returnDays" inputmode="numeric" value="${(s.electronics || {}).returnDays || 7}" maxlength="3"></label>
           <label class="check field--wide"><input type="checkbox" name="showOldPrice" ${(s.electronics || {}).showOldPrice ? 'checked' : ''}><span>Показывать зачёркнутую цену поставщика как скидку <small class="muted">(у поставщиков зачёркнутая цена стоит почти у каждого товара; включайте, только если уверены, что это настоящая скидка)</small></span></label>
           <div class="mform__foot"><button class="btn btn--primary" type="submit">Сохранить</button></div>
+        </form>
+      </section>
+      <section class="card card--pad">
+        <h2>Не показывать бренды</h2>
+        <p class="muted">Товары этих брендов не появятся на сайте, в Telegram-канале и в карте сайта, даже если поставщик их выложит. Бренд ищется в названии товара целым словом, без учёта регистра. Несколько брендов - через запятую.</p>
+        <form method="post" action="/admin/electronics/stop" class="mform__grid">${req.adminCsrf}
+          <label class="field field--wide">Бренды<input name="stopBrands" value="${(Array.isArray((s.electronics || {}).stopBrands) ? s.electronics.stopBrands : DEFAULT_STOP_BRANDS).join(', ')}" maxlength="500" placeholder="PITAKA, другой бренд"></label>
+          <div class="mform__foot"><button class="btn btn--primary" type="submit">Сохранить</button>${stopCount ? html` <span class="muted">Сейчас скрыто товаров: ${num(stopCount)}</span>` : ''}</div>
         </form>
       </section>
       ${mergeCard(req, s.electronics || {})}
@@ -302,6 +313,16 @@ module.exports = function mount({ db, auth, render, fmt, router, settings, partn
       const started = partner.syncNow(only);
       const svc = only ? partner.get(only) : partner;
       res.flash(started ? 'ok' : 'err', started ? 'Обход каталога запущен: товары появляются на сайте по мере загрузки' : svc.enabled() ? 'Обход уже идёт' : 'Синхронизация выключена');
+      res.redirect('/admin/electronics');
+    } catch (e) { next(e); }
+  });
+
+  router.post('/electronics/stop', auth.require('electronics'), async (req, res, next) => {
+    try {
+      const list = [...new Set(String(req.body.stopBrands || '').split(/[,;\n]/).map((w) => w.trim().replace(/\s+/g, ' ').slice(0, 60)).filter((w) => w.length >= 2))].slice(0, 50);
+      await settings.set({ electronics: { ...((await settings.get()).electronics || {}), stopBrands: list } });
+      catalog.invalidate();
+      res.flash('ok', list.length ? `Не показываем: ${list.join(', ')}` : 'Стоп-лист брендов пуст');
       res.redirect('/admin/electronics');
     } catch (e) { next(e); }
   });

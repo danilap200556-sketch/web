@@ -3,6 +3,9 @@
 const { DEFAULT_LOYALTY } = require('./loyalty');
 const TTL = 10_000;
 
+// Бренды, которые не показываются на сайте никогда (админка «Электроника» → «Не показывать бренды»)
+const DEFAULT_STOP_BRANDS = ['PITAKA', 'Питака'];
+
 function defaults(cfg) {
   return {
     shopName: cfg.shopName,
@@ -33,7 +36,7 @@ function defaults(cfg) {
     // наценка к ценам партнёра, % (0 - цена как у партнёра); merge - один товар у нескольких поставщиков показывать один раз,
     // pick - какого поставщика показывать: max - дороже, min - дешевле, avg - средняя цена (src/extmerge.js)
     seo: { yandex: '', google: '', indexnowKey: '' },   // коды подтверждения Яндекс.Вебмастера и Google Search Console
-    electronics: { markupPct: 0, showOldPrice: false, merge: true, pick: 'max', warranty: '', returnDays: 7 },
+    electronics: { markupPct: 0, showOldPrice: false, merge: true, pick: 'max', warranty: '', returnDays: 7, stopBrands: DEFAULT_STOP_BRANDS },
     // Оплата. Ссылка СБП (QR НСПК) и реквизиты правятся в админке («Настройки»). Нужны для QR-кода, перевода по реквизитам и платёжки.
     payment: {
       sbpEnabled: true,
@@ -110,4 +113,4 @@ function createSettings(db, cfg) {
   return api;
 }
 
-module.exports = { createSettings };
+module.exports = { DEFAULT_STOP_BRANDS, createSettings };

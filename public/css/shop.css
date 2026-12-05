@@ -305,6 +305,39 @@ select:focus, .field input:focus, .field textarea:focus { border-color: var(--in
 .buy__meta { font-size: 13px; font-weight: 650; letter-spacing: .1em; text-transform: uppercase; color: var(--accent); margin-bottom: 10px; }
 .buy__title { font-size: clamp(30px, 3.6vw, 46px); margin-bottom: 6px; text-wrap: balance; }
 .buy__color { font-size: 18px; color: var(--ink-2); margin-bottom: 18px; }
+/* Выбор памяти, цвета, SIM в карточке электроники: кнопки - ссылки на соседние товары той же модели, с ценой */
+.vsel { display: grid; gap: 14px; margin: 0 0 20px; }
+.vsel__head { display: flex; gap: 8px; align-items: baseline; margin: 0 0 8px; font-size: 14px; }
+.vsel__opts { display: flex; flex-wrap: wrap; gap: 8px; }
+.vopt { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 12px; border-radius: 12px; border: 1.5px solid var(--line); background: var(--surface); font-size: 14px; line-height: 1.2; transition: border-color .15s, background .15s; }
+.vopt:hover { border-color: var(--ink); }
+.vopt.is-active { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.vopt__l { font-weight: 600; }
+.vopt__p { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.vopt.is-active .vopt__p { color: var(--ink-2); }
+.vopt.is-near { border-style: dashed; }
+.vopt.is-off { opacity: .55; }
+.vopt.is-off .vopt__l { text-decoration: line-through; text-decoration-thickness: 1px; }
+.vopt__dot--0 { background: #1d1d1f; }
+.vopt__dot--1 { background: #8e8e93; }
+.vopt__dot--2 { background: #f5f5f0; }
+.vopt__dot--3 { background: #d9d9de; }
+.vopt__dot--4 { background: #e3c88f; }
+.vopt__dot--5 { background: #2f4f7f; }
+.vopt__dot--6 { background: #9cc3e6; }
+.vopt__dot--7 { background: #5d7d5a; }
+.vopt__dot--8 { background: #3fb0ac; }
+.vopt__dot--9 { background: #c8102e; }
+.vopt__dot--10 { background: #f2b8c6; }
+.vopt__dot--11 { background: #9b87c4; }
+.vopt__dot--12 { background: #f07a28; }
+.vopt__dot--13 { background: #f5d547; }
+.vopt__dot--14 { background: #e3d3b8; }
+.vopt__dot--15 { background: #7b5a44; }
+.vopt__dot--16 { background: #6d1a2b; }
+.vopt__dot--17 { background: #c2b8a8; }
+.vopt__dot { width: 18px; height: 18px; border-radius: 50%; flex: none; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .15); }
+@media (max-width: 560px) { .vopt { flex-direction: column; align-items: flex-start; gap: 2px; padding: 6px 10px; } .vopt__dot { position: absolute; } .vopt:has(.vopt__dot) { position: relative; padding-left: 34px; } .vopt__dot { left: 10px; top: 50%; transform: translateY(-50%); } }
 .buy__price { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px 16px; margin: 0 0 26px; }
 .stockline { font-size: 14px; font-weight: 600; color: var(--bad); }
 .stockline.is-in { color: var(--good); }

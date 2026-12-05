@@ -19,6 +19,7 @@ const RU = {
   золотая: 'gold', золотистый: 'gold', золото: 'gold', розовое: 'rose', графит: 'graphite', графитовая: 'graphite', лавандовая: 'lavender',
   шампань: 'champagne', фуксия: 'fuchsia', бордо: 'burgundy', бордовый: 'burgundy', бордовая: 'burgundy', ультрамарин: 'ultramarine',
   натуральный: 'natural', песочный: 'sand', песок: 'sand', барби: 'barbie', тиффани: 'tiffany', лимон: 'lemon', лимонный: 'lemon',
+  черного: 'black', белого: 'white', серого: 'gray', серебристого: 'silver', золотого: 'gold', синего: 'blue', зеленого: 'green', розового: 'pink',
   темно: 'dark', темный: 'dark', темная: 'dark', светло: 'light', светлый: 'light', светлая: 'light',
   салатовый: 'salad', альпийский: 'alpine', тихоокеанский: 'pacific', небесно: 'sky', мятный: 'mint', коричневый: 'brown', бирюзовый: 'teal',
   дисководом: 'disk', дисковод: 'disk', disc: 'disk', геймпад: 'controller', grey: 'gray', standart: 'standard', chrome: 'chroma', мм: 'mm',
@@ -144,4 +145,4 @@ function mergeExt(models, { pick = 'max' } = {}) {
   return out;
 }
 
-module.exports = { mergeExt, signature, tokens, same, PICKS };
+module.exports = { mergeExt, signature, signatureOf: signatureMemo, tokens, same, PICKS, RU, COLORS, SHADE };

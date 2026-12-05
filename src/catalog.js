@@ -6,6 +6,7 @@ const { buildModels, DEPARTMENTS } = require('./model');
 const { buildExtModels, SITE_PHOTO_BASE } = require('./ext');
 const { loadOwn, buildOwnModels } = require('./own');
 const { parseSpecs, kindOfTitle, SPEC_FACETS, SPEC_PARAMS, numOf } = require('./specs');
+const { groupKey, variantsOf } = require('./variants');
 const { memo } = require('./util');
 // Характеристики из названия («тип\nназвание» -> specs): запоминаются, пересборка каталога каждые 30 секунд их не пересчитывает. Объект общий - не менять.
 const specsMemo = memo((k) => { const i = k.indexOf('\n'); return Object.freeze(parseSpecs({ title: k.slice(i + 1), type: k.slice(0, i) })); });
@@ -257,6 +258,14 @@ class Catalog {
     this.models = models.filter((m) => !m.hidden);
     this.bySlug = new Map(this.models.map((m) => [m.slug, m]));
     this.byKey = new Map(models.map((m) => [m.key, m]));
+    // Соседние варианты электроники (память, цвет, SIM той же модели) - для кнопок выбора в карточке
+    this.variantGroups = new Map();
+    for (const m of this.models) {
+      const k = groupKey(m);
+      if (!k) continue;
+      if (!this.variantGroups.has(k)) this.variantGroups.set(k, []);
+      this.variantGroups.get(k).push(m);
+    }
     this.byProduct = new Map();
     for (const m of models) for (const s of m.sizes) this.byProduct.set(s.id, { model: m, size: s });
     // Скрытая копия склеенного товара: её ссылка и номер в корзине ведут на показанный товар (поставщик сменился - у покупателя ничего не пропадает)
@@ -379,6 +388,12 @@ class Catalog {
       items: scored.slice(0, limit).map(([m]) => m),
       brands: [...brandCount].sort((a, b) => b[1] - a[1]).slice(0, 3),
     };
+  }
+
+  // Кнопки выбора памяти, цвета, SIM в карточке электроники (src/variants.js)
+  variants(m) {
+    const k = groupKey(m);
+    return k ? variantsOf(m, (this.variantGroups || new Map()).get(k)) : [];
   }
 
   // Похожие: тот же тип, сначала тот же бренд

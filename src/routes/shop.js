@@ -500,6 +500,7 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
     const preOn = Boolean(sg && sg.tiles.some((t) => t.pre));
     const pre = st0.preorder || {};
     const preNote = `Под заказ: обычная доставка ${pre.normal || '25-35 дней'} или экспресс ${pre.express || '7-14 дней'}${Number(pre.expressFee) ? ` (+${rub(Number(pre.expressFee))})` : ''}. Цена та же, оплата заранее.`;
+    const variantRows = m.dept === 'electronics' ? catalog.variants(m) : [];   // кнопки «Память / Цвет / SIM» - соседние товары той же модели
     const descr = isExt ? await partner.description(m.ext.id) : m.description;
     if (isExt) partner.refreshDetail(m.ext.id).catch(() => {}); // карточка у партнёра подгружается в фоне: фото станут чётче
     const jsonLd = {
@@ -524,6 +525,8 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
           <p class="buy__meta">${[m.brand, m.type].filter(Boolean).join(' · ')}</p>
           <h1 class="buy__title">${m.model || m.title}</h1>
           ${m.colorway ? html`<p class="buy__color">${m.colorway}</p>` : ''}
+          ${variantRows.length ? html`<div class="vsel">${variantRows.map((r) => html`<div class="vsel__row"><p class="vsel__head"><b>${r.title}</b>${(r.options.find((o) => o.active) || {}).label ? html`<span class="muted">${r.options.find((o) => o.active).label}</span>` : ''}</p>
+            <div class="vsel__opts" role="list">${r.options.map((o) => html`<a role="listitem" class="vopt${o.active ? ' is-active' : ''}${o.inStock ? '' : ' is-off'}${o.exact || o.active ? '' : ' is-near'}" href="/p/${o.slug}" ${o.active ? raw('aria-current="true"') : ''} title="${o.inStock ? (o.exact || o.active ? '' : 'Другая комплектация: остальные параметры подобраны ближайшие') : 'Нет в наличии'}">${o.swatch ? html`<i class="vopt__dot ${o.swatch}"></i>` : ''}<span class="vopt__l">${o.label}</span><small class="vopt__p">${o.inStock ? rub(o.price) : 'нет'}</small></a>`)}</div></div>`)}</div>` : ''}
           <p class="buy__price">${m.oldPrice ? html`<span class="price price--lg price--sale">${rub(m.price)}</span><s class="price-old price-old--lg">${rub(m.oldPrice)}</s><span class="chip chip--sale">−${m.discount}%</span>` : html`<span class="price price--lg">${m.priceMax > m.price && !firstFree ? 'от ' : ''}${rub(firstFree ? firstFree.price : m.price)}</span>`}
             ${m.inStock ? html`<span class="stockline is-in">${isExt ? 'В наличии' : html`В наличии: ${availSizes.length} ${plural(availSizes.length, 'размер', 'размера', 'размеров')}`}</span>` : preOn ? html`<span class="stockline is-pre">Под заказ</span>` : html`<span class="stockline">Нет в наличии</span>`}</p>
           ${m.oldPrice && m.saleTo ? html`<p class="saleinfo">${icon('clock')} Скидка действует до ${m.saleTo.split('-').reverse().join('.')}</p>` : ''}

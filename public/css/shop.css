@@ -306,6 +306,27 @@ select:focus, .field input:focus, .field textarea:focus { border-color: var(--in
 .buy__title { font-size: clamp(30px, 3.6vw, 46px); margin-bottom: 6px; text-wrap: balance; }
 .buy__color { font-size: 18px; color: var(--ink-2); margin-bottom: 18px; }
 /* Выбор памяти, цвета, SIM в карточке электроники: кнопки - ссылки на соседние товары той же модели, с ценой */
+/* «С этим покупают»: аксессуары к модели в карточке смартфона - лента плиток с кнопкой «В корзину» */
+.buy__fits { margin: -8px 0 18px; font-size: 14px; color: var(--ink-2); }
+.buy__fits a { text-decoration: underline; text-underline-offset: 3px; }
+.accs__kinds { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
+.accs__kind { padding: 7px 14px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 7%, transparent); font-weight: 600; font-size: 14px; }
+.accs__kind:hover { background: var(--ink); color: #fff; }
+.accs__kind small { color: var(--muted); margin-left: 4px; }
+.accs__kind:hover small { color: inherit; }
+.accs__list { list-style: none; margin: 0; padding: 0 0 6px; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(170px, 1fr); gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; }
+.atile { scroll-snap-align: start; display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); min-width: 0; }
+.atile__a { display: grid; gap: 8px; }
+.atile__a img, .atile__noimg { width: 100%; aspect-ratio: 1; object-fit: contain; border-radius: 10px; background: #fff; display: block; }
+.atile__t { font-size: 13.5px; line-height: 1.3; font-weight: 550; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.atile__foot { margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.atile__p { font-variant-numeric: tabular-nums; }
+.atile__add { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--ink); color: #fff; font-weight: 650; font-size: 13px; cursor: pointer; }
+.atile__add:hover { background: var(--accent); }
+.atile__add svg { width: 16px; height: 16px; }
+.atile__add.is-done { background: var(--good); }
+@media (max-width: 560px) { .accs__list { grid-auto-columns: 46%; } .atile__add span { display: none; } .accs__kinds { flex-wrap: nowrap; overflow-x: auto; } .accs__kind { white-space: nowrap; } }
+@media (min-width: 1100px) { .accs__list { grid-auto-columns: calc((100% - 36px) / 4); } }
 .vsel { display: grid; gap: 14px; margin: 0 0 20px; }
 .vsel__head { display: flex; gap: 8px; align-items: baseline; margin: 0 0 8px; font-size: 14px; }
 .vsel__opts { display: flex; flex-wrap: wrap; gap: 8px; }

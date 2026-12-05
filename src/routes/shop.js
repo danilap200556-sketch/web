@@ -500,7 +500,9 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
     const preOn = Boolean(sg && sg.tiles.some((t) => t.pre));
     const pre = st0.preorder || {};
     const preNote = `Под заказ: обычная доставка ${pre.normal || '25-35 дней'} или экспресс ${pre.express || '7-14 дней'}${Number(pre.expressFee) ? ` (+${rub(Number(pre.expressFee))})` : ''}. Цена та же, оплата заранее.`;
-    const variantRows = m.dept === 'electronics' ? catalog.variants(m) : [];   // кнопки «Память / Цвет / SIM» - соседние товары той же модели
+    const variantRows = m.dept === 'electronics' ? catalog.variants(m) : [];
+    const accs = catalog.accessoriesFor(m, 8);                                  // чехлы, стёкла, зарядки именно для этой модели
+    const fitsTo = m.type === 'Аксессуары' ? ((m.specs || {}).fits || [(m.specs || {}).for]).filter(Boolean) : [];   // аксессуар: к каким устройствам подходит   // кнопки «Память / Цвет / SIM» - соседние товары той же модели
     const descr = isExt ? await partner.description(m.ext.id) : m.description;
     if (isExt) partner.refreshDetail(m.ext.id).catch(() => {}); // карточка у партнёра подгружается в фоне: фото станут чётче
     const jsonLd = {
@@ -525,6 +527,7 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
           <p class="buy__meta">${[m.brand, m.type].filter(Boolean).join(' · ')}</p>
           <h1 class="buy__title">${m.model || m.title}</h1>
           ${m.colorway ? html`<p class="buy__color">${m.colorway}</p>` : ''}
+          ${fitsTo.length ? html`<p class="buy__fits">Подходит к: ${fitsTo.map((f, i) => html`${i ? ', ' : ''}${catalog.deviceLines && catalog.deviceLines.has(f) ? html`<a href="/catalog?${qs({ dept: 'elektronika', [/\d/.test(f) ? 'model' : 'fam']: f })}">${f}</a>` : f}`)}</p>` : ''}
           ${variantRows.length ? html`<div class="vsel">${variantRows.map((r) => html`<div class="vsel__row"><p class="vsel__head"><b>${r.title}</b>${(r.options.find((o) => o.active) || {}).label ? html`<span class="muted">${r.options.find((o) => o.active).label}</span>` : ''}</p>
             <div class="vsel__opts" role="list">${r.options.map((o) => html`<a role="listitem" class="vopt${o.active ? ' is-active' : ''}${o.inStock ? '' : ' is-off'}${o.exact || o.active ? '' : ' is-near'}" href="/p/${o.slug}" ${o.active ? raw('aria-current="true"') : ''} title="${o.inStock ? (o.exact || o.active ? '' : 'Другая комплектация: остальные параметры подобраны ближайшие') : 'Нет в наличии'}">${o.swatch ? html`<i class="vopt__dot ${o.swatch}"></i>` : ''}<span class="vopt__l">${o.label}</span><small class="vopt__p">${o.inStock ? rub(o.price) : 'нет'}</small></a>`)}</div></div>`)}</div>` : ''}
           <p class="buy__price">${m.oldPrice ? html`<span class="price price--lg price--sale">${rub(m.price)}</span><s class="price-old price-old--lg">${rub(m.oldPrice)}</s><span class="chip chip--sale">−${m.discount}%</span>` : html`<span class="price price--lg">${m.priceMax > m.price && !firstFree ? 'от ' : ''}${rub(firstFree ? firstFree.price : m.price)}</span>`}
@@ -566,6 +569,14 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
           <p class="muted buy__sku">${isExt ? `Поставщик: ${(partner.get && partner.get(m.ext.source) ? partner.get(m.ext.source).name : 'Sergeev Electronics')}` : m.own ? (m.own.article ? html`Артикул: ${m.own.article}` : '') : html`Артикул: ${m.key}`}</p>
         </div>
       </div>
+      ${accs ? html`<section class="block block--tight accs" aria-labelledby="accs-h"><div class="block__head"><div><p class="eyebrow">С этим покупают</p><h2 id="accs-h">Аксессуары для ${accs.line}</h2></div></div>
+        ${accs.kinds.length ? html`<div class="accs__kinds">${accs.kinds.map(([k, n]) => html`<a class="accs__kind" href="/catalog?${qs({ dept: 'elektronika', type: 'Аксессуары', for: accs.line, acc: k })}">${k} <small>${n}</small></a>`)}</div>` : ''}
+        <ul class="accs__list">${accs.items.map((x) => html`<li class="atile">
+          <a class="atile__a" href="/p/${x.slug}">${x.cover ? html`<img src="${photoUrl(x.cover, 360)}" alt="" width="120" height="120" loading="lazy" decoding="async">` : html`<span class="atile__noimg"></span>`}
+            <span class="atile__t">${x.model || x.title}</span></a>
+          <div class="atile__foot"><b class="atile__p">${rub(x.price)}</b>
+            <form action="/cart/add" method="post" data-quick-add><input type="hidden" name="pid" value="${x.sizes[0].id}"><input type="hidden" name="back" value="/p/${m.slug}">
+              <button class="atile__add" type="submit" aria-label="Добавить в корзину: ${x.title}">${icon('bag')}<span>В корзину</span></button></form></div></li>`)}</ul></section>` : ''}
       ${related.length ? html`<section class="block block--tight"><div class="block__head"><div><p class="eyebrow">Вам может понравиться</p><h2>Похожие модели</h2></div></div>
         <div class="grid">${related.map((x) => card(x))}</div></section>` : ''}
     </section>`;

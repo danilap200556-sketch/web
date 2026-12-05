@@ -37,14 +37,15 @@ test.describe('категории и бренды электроники кно�
     assert.match(bar, />Наушники <i>1<\/i></);
     assert.match(bar, />VR-очки <i>1<\/i></);
     assert.match(bar, />Колонки и звук <i>1<\/i></);
-    assert.ok(bar.indexOf('Смартфоны') < bar.indexOf('Наушники'), 'сначала где больше товаров');
-    assert.match(bar, /href="\/catalog\?dept=elektronika&amp;type=%D0%A1[^"]*"[^>]*>Смартфоны/);
+    assert.ok(bar.indexOf('Смартфоны') < bar.indexOf('Наушники') && bar.indexOf('Наушники') < bar.indexOf('Колонки') && bar.indexOf('Колонки') < bar.indexOf('VR-очки'), 'порядок для покупателя: смартфоны, …, наушники, колонки, …, VR');
+    assert.match(bar, /href="\/catalog\?dept=elektronika&amp;type=%D0%A1[^"]*"[^>]*>(?:<span class="quickbar__ic"[^>]*>[^<]*<\/span>)?Смартфоны/);
+    assert.match(bar, /<span class="quickbar__ic" aria-hidden="true">📱<\/span>Смартфоны/, 'значок категории');
   });
 
   test('выбранная категория подсвечена, повторное нажатие снимает её, бренды сужаются до категории', async () => {
     const t = await page('&type=%D0%A1%D0%BC%D0%B0%D1%80%D1%82%D1%84%D0%BE%D0%BD%D1%8B');
     const bar = /<nav class="quickbar"[\s\S]*?<\/nav>/.exec(t)[0];
-    assert.match(bar, /class="is-active"[^>]*>Смартфоны <i>2<\/i>/);
+    assert.match(bar, /class="is-active"[^>]*>(?:<span class="quickbar__ic"[^>]*>[^<]*<\/span>)?Смартфоны <i>2<\/i>/);
     assert.match(bar, /<a href="\/catalog\?dept=elektronika"[^>]*>Все/, '«Все» сбрасывает категорию');
     assert.match(bar, />Apple <i>1<\/i></);
     assert.match(bar, />Samsung <i>1<\/i></);

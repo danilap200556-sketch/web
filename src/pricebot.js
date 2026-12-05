@@ -8,22 +8,18 @@
 const crypto = require('node:crypto');
 const { createTg } = require('./tgapi');
 const { parseTimes } = require('./autopost');
-const { TYPE_NAMES } = require('./ext');
+const { typeRank, TYPE_ICON } = require('./ext');
 const { rub } = require('./util');
 
 const INDEX = '__index__';           // строка закреплённого поста-оглавления в webshop.pricebot_posts
 const MAX_TEXT = 3800;               // видимых символов в посте (предел Telegram - 4096)
 const MAX_LINES = 80;                // строк товаров в посте: у каждой ссылка, а ссылок в одном сообщении Telegram учитывает ограниченно
 const MIN_GAP_MS = 10 * 60 * 1000;   // после ошибки по расписанию - новая попытка не раньше чем через 10 минут
-const EMOJI = {
-  Смартфоны: '📱', Планшеты: '📲', 'Компьютеры и ноутбуки': '💻', 'Часы и браслеты': '⌚', Наушники: '🎧', 'Колонки и звук': '🔊',
-  'Камеры и дроны': '📷', 'Техника для дома': '🏠', 'Телевизоры и мониторы': '🖥', 'Игровые приставки': '🎮', 'VR-очки': '🥽', Аксессуары: '🔌',
-};
+const EMOJI = TYPE_ICON;
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 // Сколько символов увидит Telegram (без тегов и сущностей)
 const visible = (h) => String(h).replace(/<[^>]+>/g, '').replace(/&(amp|lt|gt|quot);/g, '_').length;
 const hash = (s) => crypto.createHash('sha1').update(s).digest('hex');
-const typeRank = (t) => { const i = TYPE_NAMES.indexOf(t); return i < 0 ? TYPE_NAMES.length : i; };
 
 // Название в прайсе: без типа впереди («Смартфон Apple iPhone 17» → «Apple iPhone 17»), в разделе бренда - и без бренда
 function itemName(m, withBrand) {

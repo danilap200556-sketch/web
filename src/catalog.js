@@ -5,7 +5,8 @@
 const { buildModels, DEPARTMENTS } = require('./model');
 const { buildExtModels, SITE_PHOTO_BASE } = require('./ext');
 const { loadOwn, buildOwnModels } = require('./own');
-const { parseSpecs, SPEC_FACETS, SPEC_PARAMS, numOf } = require('./specs');
+const { parseSpecs, kindOfTitle, SPEC_FACETS, SPEC_PARAMS, numOf } = require('./specs');
+const KIND_TYPE = { phone: 'Смартфоны', tablet: 'Планшеты', watch: 'Часы и браслеты', mac: 'Компьютеры и ноутбуки' };
 const { preorderable, preSize } = require('./sizegrid');
 const { modelLine } = require('./modelline');
 const { mergeExt } = require('./extmerge');
@@ -235,6 +236,8 @@ class Catalog {
       if (!m.hideReason && m.noteOnly) m.hideReason = 'note_only'; // все размеры с пометками в артикуле (без коробки, один кроссовок...)
       if (!m.hideReason && !m.price) m.hideReason = 'no_price'; // без цены продавать нельзя
       m.hidden = !!m.hideReason;
+      // Электроника без понятной категории по названию и разделу поставщика: категория по линейке («Galaxy S26» - смартфон, «Mac mini» - компьютер)
+      if (m.dept === 'electronics' && m.type === 'Другая электроника') m.type = KIND_TYPE[kindOfTitle(m.fullName || m.title)] || m.type;
       m.specs = m.dept === 'electronics' ? parseSpecs({ title: m.fullName || m.title, type: m.type }) : {};
       // Jordan - отдельный бренд: всё из Nike со словом «Jordan» в названии (Air Jordan 1, Jordan 4, одежда Jordan)
       if (!m.ext && /^nike$/i.test(m.brand || '') && /\bjordan\b/i.test(`${m.model || ''} ${m.fullName || m.title || ''}`)) m.brand = 'Jordan';

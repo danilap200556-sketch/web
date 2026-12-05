@@ -541,4 +541,11 @@
     cookie.hidden = seen;
     $('[data-cookie-ok]', cookie).addEventListener('click', () => { cookie.hidden = true; try { localStorage.setItem('cookie-ok', '1'); } catch (e) { /* ладно */ } });
   }
+
+  /* ---------- Кнопки категорий электроники: выбранная видна (на телефоне строка прокручивается к ней) ---------- */
+  $$('.quickbar__row').forEach((row) => {
+    const on = $('a.is-active', row);
+    if (!on || row.scrollWidth <= row.clientWidth) return;
+    row.scrollLeft = Math.max(0, on.offsetLeft - row.offsetLeft - 16);
+  });
 })();

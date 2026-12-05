@@ -14,6 +14,8 @@ const RAMS = new Set([2, 3, 4, 6, 8, 12, 16, 18, 24, 32, 36, 48, 64, 96, 128]); 
 // выбранное в зависимых сбрасывается: после выбора iPad память iPhone уже не нужна).
 const SPEC_FACETS = [
   { param: 'fam', crit: 'fams', field: 'family', title: 'Линейка' },
+  { param: 'acc', crit: 'accs', field: 'acc', title: 'Вид аксессуара' },        // только у аксессуаров: стёкла, чехлы, зарядки…
+  { param: 'for', crit: 'fors', field: 'for', title: 'Для устройства' },        // только у аксессуаров: iPhone 17 Pro, Galaxy S25…
   { param: 'model', crit: 'models', field: 'line', title: 'Модель' },
   { param: 'mem', crit: 'mems', field: 'storage', title: 'Память', sort: 'num' },
   { param: 'ram', crit: 'rams', field: 'ram', title: 'Оперативная память', sort: 'num' },
@@ -238,6 +240,40 @@ function colorOf(s) {
   return best ? best.label : '';
 }
 
+// ---------- Аксессуары: вид и устройство ----------
+// Вид аксессуара для фильтра «Вид аксессуара»
+const ACC_KINDS = [
+  ['Защитные стёкла и плёнки', /стекл|пл[её]нк/],
+  ['Чехлы и обложки', /чех[ол]|обложк|бампер|(?<![a-zа-я])кейс|футляр|аквабокс/],
+  ['Зарядки и кабели', /заряд|кабел|адаптер|(?<![a-zа-я])сзу(?![a-zа-я])|блок питания|переходник|вилк|power\s*bank|павербанк|аккумулятор/],
+  ['Ремешки', /ремеш|(?<![a-z])band(?![a-z])|(?<![a-z])loop(?![a-z])/],
+  ['Карты памяти', /карт[аы] памяти|micro\s*sd|(?<![a-z])sdxc|(?<![a-z])sdhc/],
+  ['Крепления и держатели', /креплен|держател|штатив|монопод|селфи|подставк|док-станц/],
+  ['Стилусы и клавиатуры', /стилус|pencil|клавиатур|keyboard|мыш/],
+  ['Наушники и звук', /наушник|earpods|гарнитур/],
+  ['Картриджи и фотобумага', /картридж|фотобумаг|бумага|shots/],
+];
+function accessoryKind(s) {
+  for (const [k, re] of ACC_KINDS) if (re.test(s)) return k;
+  return 'Другие аксессуары';
+}
+// Для какого устройства: «… для iPhone 17 Pro (С черной рамкой)» -> «iPhone 17 Pro», «на экшн-камеру DJI Osmo Pocket 3» -> «Osmo Pocket»
+function compatOf(s) {
+  const m = /(?:^|\s)(?:для|на)\s+(.+)/.exec(s);
+  if (!m) return '';
+  let t = m[1].split(/[(,|]|\s(?:с|и|сверхпрочн)\S*\s/)[0]
+    .replace(/^(?:экшн-?\s?камер\S*|наушник\S*|приставк\S*|телефон\S*|смартфон\S*|планшет\S*|часов|два геймпада для)\s+/, '')
+    .replace(/(?:^|\s)(?:apple|samsung)\s+/g, ' ').trim();
+  const fam = detectFamily(` ${t} `);
+  if (fam && fam.line) return fam.line;
+  if (fam) return fam.family;
+  t = t.split(/\s+/).slice(0, 3).join(' ').replace(/\/.*$/, '');
+  if (!(t.length >= 2 && /[a-zа-я0-9]/.test(t))) return '';
+  return t.replace(/(^|\s)([a-z])/g, (x, sp, ch) => sp + ch.toUpperCase()).replace(/\bGopro\b/g, 'GoPro').replace(/\bPs(\d)\b/g, 'PS$1').replace(/\bXbox\b/g, 'Xbox');
+}
+// Вид устройства по линейке в названии (phone, tablet, watch, mac, other) - чтобы «Samsung Galaxy S26 …» без слова «смартфон» попал в «Смартфоны»
+const kindOfTitle = (title) => { const f = detectFamily(clean(title).toLowerCase()); return f ? f.kind : ''; };
+
 // ---------- Всё вместе ----------
 function parseSpecs({ title, type = '' } = {}) {
   const s = clean(title).toLowerCase();
@@ -248,6 +284,8 @@ function parseSpecs({ title, type = '' } = {}) {
   const fam = accessory ? null : detectFamily(s);
   const kind = fam ? fam.kind : 'other';
   if (fam) { put('family', fam.family); put('line', fam.line); }
+  // У аксессуара - вид (стёкла, чехлы, зарядки…) и устройство, для которого он
+  if (accessory) { put('acc', accessoryKind(s)); put('for', compatOf(s)); }
   const mem = memory(s, kind, fam ? fam.family : '');
   put('storage', mem.storage);
   put('ram', mem.ram);
@@ -262,4 +300,4 @@ function parseSpecs({ title, type = '' } = {}) {
   return out;
 }
 
-module.exports = { parseSpecs, SPEC_FACETS, SPEC_PARAMS, CHILD_PARAMS, byStorage, numOf };
+module.exports = { parseSpecs, kindOfTitle, accessoryKind, compatOf, SPEC_FACETS, SPEC_PARAMS, CHILD_PARAMS, byStorage, numOf };

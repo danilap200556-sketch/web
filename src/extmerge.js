@@ -32,7 +32,7 @@ const COLORS = new Set(`black white gray silver purple violet green beige red pi
 // Слова, которые отличают разные товары одной линейки: Pro, Max, Ultra, eSIM, Cellular, Lite...
 const MODIFIERS = new Set(`pro max plus ultra mini air fe lite edge se oled slim digital classic anc cellular esim simesim nano disk portal creator vlog
   adventure duo стрит миди лайт макс мини дуо дропс про часами
-  левый правый oem`.split(/\s+/).filter(Boolean));
+  левый правый oem предактив`.split(/\s+/).filter(Boolean));
 const STOP = new Set(`apple sony playstation samsung google valve wireless with для с c и the русские субтитры русская версия английская edition aluminum case
   смартфон телефон планшет ноутбук моноблок компьютер умная колонка умные часы беспроводные наушники игровая приставка портативная консоль экшн камера
   очки виртуальной реальности система`.split(/\s+/).filter(Boolean));

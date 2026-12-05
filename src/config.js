@@ -100,6 +100,21 @@ function load(env = process.env) {
       baseUrl: (env.HOZYAIN_URL || 'https://hozyaingorbushki.ru').replace(/\/+$/, ''),
       delayMs: intEnv(env.HOZYAIN_DELAY_MS, 3000),
     },
+    // storedima.ru (StoreDima, WooCommerce): адреса - из sitemap_index.xml, цены, наличие, варианты и фото - из карточек.
+    // «Предактив» (активированные продавцом телефоны) - с пометкой в названии, копии и уценка - не берутся.
+    storedima: {
+      enabled: env.STOREDIMA_SYNC ? env.STOREDIMA_SYNC !== 'off' : prod,
+      autostart: env.STOREDIMA_AUTOSTART !== 'off',
+      baseUrl: (env.STOREDIMA_URL || 'https://storedima.ru').replace(/\/+$/, ''),
+      delayMs: intEnv(env.STOREDIMA_DELAY_MS, 3000),
+    },
+    // 2cent.ru («2Цента»): из ~17 000 товаров сайта берём только электронику (~11 000) по адресу товара; «Предзаказ» - не наличие.
+    twocent: {
+      enabled: env.TWOCENT_SYNC ? env.TWOCENT_SYNC !== 'off' : prod,
+      autostart: env.TWOCENT_AUTOSTART !== 'off',
+      baseUrl: (env.TWOCENT_URL || 'https://2cent.ru').replace(/\/+$/, ''),
+      delayMs: intEnv(env.TWOCENT_DELAY_MS, 3000),
+    },
     // store77.net: сайт закрыт проверкой «вы не робот», поэтому только по прайс-файлу (YML), ссылку на который даёт сам магазин:
     // STORE77_FEED_URL=https://... Без ссылки источник выключен. Файл перечитывается раз в 6 часов.
     store77: {

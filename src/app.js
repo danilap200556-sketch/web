@@ -20,6 +20,7 @@ const { createCodes } = require('./auth-codes');
 const { createSms } = require('./sms');
 const { createMail } = require('./mail');
 const { createPriceWatch } = require('./pricewatch');
+const { createSeo } = require('./seo');
 const { createBot } = require('./tgbot');
 const { createLoyalty } = require('./loyalty');
 const { currentSeason, SEASONS } = require('./seasons');
@@ -72,6 +73,7 @@ function createApp(cfg, db, opts = {}) {
   services.autopost = createAutopost({ db, cfg, settings, catalog, media, fetchImpl: opts.fetchImpl });   // автовыкладка в Telegram-канал   // фото по ссылкам из таблицы «Все товары» (в тестах - поддельное)
   services.pricebot = createPricebot({ db, cfg, settings, catalog, fetchImpl: opts.fetchImpl, ...(opts.pricebotGapMs !== undefined ? { gapMs: opts.pricebotGapMs } : {}) });   // прайс электроники в Telegram-канале
   services.pricewatch = createPriceWatch({ db, cfg, catalog, mail, bot });   // история цен, «сообщить, когда подешевеет / о поступлении»
+  services.seo = createSeo({ db, cfg, catalog, settings, pages, fetchImpl: opts.fetchImpl });   // страницы моделей, карта сайта, IndexNow
   app.locals.services = services;
 
   // --- Заголовки безопасности. Скрипты и стили - только свои файлы (без inline).
@@ -109,9 +111,11 @@ function createApp(cfg, db, opts = {}) {
   app.get('/favicon.ico', async (req, res, next) => {
     try { const s = await settings.get(); res.redirect(302, s.logo && s.logo.id ? `/media/logo/${s.logo.id}/icon.png` : '/static/favicon.svg'); } catch (e) { next(e); }
   });
+  // Подсказки поисковикам: служебные страницы не индексировать, метки рекламы (utm, yclid) - не отдельные страницы, карта сайта - всегда
   app.get('/robots.txt', (req, res) => {
-    res.type('text').send(`User-agent: *\nDisallow: /admin\nDisallow: /cart\nDisallow: /checkout\nDisallow: /favorites\nDisallow: /order\nDisallow: /account\nDisallow: /login\nDisallow: /api\n` +
-      (cfg.publicUrl ? `Sitemap: ${cfg.publicUrl}/sitemap.xml\n` : ''));
+    const base = cfg.publicUrl || `${req.protocol}://${req.get('host')}`;
+    const hide = ['/admin', '/cart', '/checkout', '/favorites', '/order', '/account', '/login', '/api', '/compare', '/watch', '/pay'].map((p) => `Disallow: ${p}`).join('\n');
+    res.type('text').send(`User-agent: *\n${hide}\n\nUser-agent: Yandex\n${hide}\nClean-param: utm_source&utm_medium&utm_campaign&utm_content&utm_term&yclid&gclid&fbclid&watch\n\nSitemap: ${base}/sitemap.xml\n`);
   });
 
   app.use(express.urlencoded({ extended: false, limit: '256kb', parameterLimit: 400 }));
@@ -194,6 +198,7 @@ function createApp(cfg, db, opts = {}) {
   app.locals.send = send;
 
   require('./routes/shop')(app, services, shopCtx, send);
+  require('./routes/seo')(app, services, shopCtx, send);
   require('./routes/cart')(app, services, shopCtx, send);
   require('./routes/pay')(app, services);
   require('./routes/account')(app, services, shopCtx, send);
@@ -219,7 +224,7 @@ function createApp(cfg, db, opts = {}) {
     res.status(500).type('text').send('Что-то пошло не так. Попробуйте ещё раз через минуту.');
   });
 
-  app.locals.shutdown = async () => { services.autopost.stop(); services.pricebot.stop(); services.pricewatch.stop(); mediaDisk.stop(); writeoff.stop(); await notifier.stop(); await bot.stop(); await partner.stop(); await tracker.flush(); };
+  app.locals.shutdown = async () => { services.autopost.stop(); services.pricebot.stop(); services.pricewatch.stop(); services.seo.stop(); mediaDisk.stop(); writeoff.stop(); await notifier.stop(); await bot.stop(); await partner.stop(); await tracker.flush(); };
   return app;
 }
 

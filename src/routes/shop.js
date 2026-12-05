@@ -27,7 +27,7 @@ const WATCH_MSG = {
   gone: { ok: false, text: 'Этого товара уже нет на сайте.' },
 };
 
-module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pages, pricewatch }, shopCtx, send) {
+module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pages, pricewatch, seo }, shopCtx, send) {
   const watchLimiter = new sec.RateLimiter(10, 10 * 60_000);   // подписки с одного адреса: не больше 10 за 10 минут
   // ---------- Главная ----------
   app.get('/', shopCtx, async (req, res, next) => {
@@ -292,7 +292,15 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
       </div>
     </section>` : ''}
     `;
-    send(req, res, { title: '', body, bodyClass: 'page-home', canonical: '/', og: heroModels[0] ? { image: photoUrl(heroModels[0].cover, 640) } : null });
+    const st = ctx.settings;
+    const jsonLd = { '@context': 'https://schema.org', '@graph': [
+      { '@type': 'OnlineStore', name: st.shopName, url: `${ctx.baseUrl}/`, logo: `${ctx.baseUrl}/favicon.ico`,
+        ...(st.phone ? { telephone: st.phone } : {}), ...(st.email ? { email: st.email } : {}),
+        ...(st.address ? { address: { '@type': 'PostalAddress', streetAddress: st.address, addressCountry: 'RU' } } : {}) },
+      { '@type': 'WebSite', name: st.shopName, url: `${ctx.baseUrl}/`,
+        potentialAction: { '@type': 'SearchAction', target: { '@type': 'EntryPoint', urlTemplate: `${ctx.baseUrl}/catalog?q={search_term_string}` }, 'query-input': 'required name=search_term_string' } },
+    ] };
+    send(req, res, { title: '', body, bodyClass: 'page-home', canonical: '/', og: heroModels[0] ? { image: photoUrl(heroModels[0].cover, 640) } : null, jsonLd });
     } catch (e) { next(e); }
   });
 
@@ -488,11 +496,29 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
         </div>
       </div>
     </section>`;
+    const L = seo && c.dept === DEPARTMENTS.electronics.slug ? seo.landings() : null;
+    const landing = L && !c.lines.length && !c.q ? (c.types.length === 1 && !c.brands.length ? L.type(c.types[0]) : c.brands.length === 1 && !c.types.length ? L.brand(c.brands[0]) : null) : null;
     send(req, res, {
-      title: h1, body, bodyClass: 'page-catalog', canonical: c.q ? '' : '/catalog' + (qs({ dept: c.dept, type: c.types, brand: c.brands }) ? '?' + qs({ dept: c.dept, type: c.types, brand: c.brands }) : ''),
+      title: h1, body: L ? html`${body}${seoLinks(L, c)}` : body, bodyClass: 'page-catalog',
+      canonical: c.q ? '' : landing ? landing.url : '/catalog' + (qs({ dept: c.dept, type: c.types, brand: c.brands }) ? '?' + qs({ dept: c.dept, type: c.types, brand: c.brands }) : ''),
       noindex: !!c.q || c.page > 1 || c.sizes.length > 0 || !!c.min || !!c.max || c.sale || SPEC_FACETS.some((sf) => c[sf.crit].length > 0), description: `${h1}: ${countLabel(r.total)} в магазине. Цены от ${rub(f.priceMin || 0)}, доставка по России и самовывоз.`,
     });
   });
+
+  // Ссылки на страницы моделей внизу каталога электроники: поисковик находит их, покупатель - переходит к нужной модели
+  function seoLinks(L, c) {
+    const all = [...L.bySlug.values()];
+    const inType = (g) => !c.types.length || c.types.includes(g.type);
+    const inBrand = (g) => !c.brands.length || c.brands.includes(g.brand);
+    const types = all.filter((g) => g.kind === 'type').sort((a, b) => typeRank(a.name) - typeRank(b.name));
+    const lines = all.filter((g) => g.kind === 'line' && inType(g) && inBrand(g)).sort((a, b) => b.models.length - a.models.length).slice(0, 40);
+    if (!types.length && !lines.length) return '';
+    const full = (g) => (g.brand && !g.name.toLowerCase().startsWith(g.brand.toLowerCase()) ? `${g.brand} ${g.name}` : g.name);
+    return html`<section class="wrap seolinks" aria-label="Разделы и модели">
+      ${types.length > 1 ? html`<p><b>Разделы:</b> ${types.map((g, i) => html`${i ? ' · ' : ''}<a href="${g.url}">${g.name}</a>`)}</p>` : ''}
+      ${lines.length ? html`<p><b>Модели:</b> ${lines.map((g, i) => html`${i ? ' · ' : ''}<a href="${g.url}">${full(g)}</a>`)}</p>` : ''}
+    </section>`;
+  }
 
   // Старые/короткие адреса отделов
   for (const d of Object.values(DEPARTMENTS)) app.get(`/${d.slug}`, (req, res) => res.redirect(301, `/catalog?dept=${d.slug}`));
@@ -602,12 +628,19 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
     const fitsTo = m.type === 'Аксессуары' ? ((m.specs || {}).fits || [(m.specs || {}).for]).filter(Boolean) : [];   // аксессуар: к каким устройствам подходит   // кнопки «Память / Цвет / SIM» - соседние товары той же модели
     const descr = isExt ? await partner.description(m.ext.id) : m.description;
     if (isExt) partner.refreshDetail(m.ext.id).catch(() => {}); // карточка у партнёра подгружается в фоне: фото станут чётче
-    const jsonLd = {
-      '@context': 'https://schema.org', '@type': 'Product', name: m.title, brand: m.brand ? { '@type': 'Brand', name: m.brand } : undefined,
+    // Путь: Главная > Электроника > Смартфоны > iPhone > iPhone 17 Pro (страницы для поисковиков, src/routes/seo.js); у обуви и одежды - разделы каталога
+    const chain = seo && m.dept === 'electronics' ? seo.landings().chain(m) : [];
+    const crumbs = [['Главная', '/'], [DEPARTMENTS[m.dept].title, `/catalog?dept=${DEPARTMENTS[m.dept].slug}`],
+      ...(chain.length ? chain.map((g) => [g.kind === 'line' || g.kind === 'family' ? (g.brand && !g.name.toLowerCase().startsWith(g.brand.toLowerCase()) ? `${g.brand} ${g.name}` : g.name) : g.name, g.url])
+        : m.type ? [[m.type, `/catalog?type=${encodeURIComponent(m.type)}`]] : [])];
+    const jsonLd = { '@context': 'https://schema.org', '@graph': [{
+      '@type': 'Product', name: m.title, brand: m.brand ? { '@type': 'Brand', name: m.brand } : undefined,
       sku: m.key, image: photos.map((id) => `${ctx.baseUrl}${photoUrl(id, 1280)}`),
       description: descr || `${m.fullName}. Оригинал, доставка по России.`,
-      offers: { '@type': 'Offer', priceCurrency: 'RUB', price: String(m.price), ...(m.oldPrice && m.saleTo ? { priceValidUntil: m.saleTo } : {}), availability: m.inStock ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock', url: `${ctx.baseUrl}/p/${m.slug}` },
-    };
+      ...(m.type ? { category: m.type } : {}),
+      offers: { '@type': 'Offer', priceCurrency: 'RUB', price: String(m.price), ...(m.oldPrice && m.saleTo ? { priceValidUntil: m.saleTo } : {}), availability: m.inStock ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
+        itemCondition: 'https://schema.org/NewCondition', url: `${ctx.baseUrl}/p/${m.slug}`, seller: { '@type': 'Organization', name: ctx.settings.shopName } },
+    }, { '@type': 'BreadcrumbList', itemListElement: [...crumbs, [m.title, `/p/${m.slug}`]].map(([n, u], i) => ({ '@type': 'ListItem', position: i + 1, name: n, item: ctx.baseUrl + encodeURI(u) })) }] };
     const d = ctx.deliveryData;
     const ecfg0 = (ctx.settings || {}).electronics || {};
     const trustReturn = Number(ecfg0.returnDays) > 0 ? Number(ecfg0.returnDays) : 7;     // как на странице «Доставка и оплата»
@@ -615,7 +648,7 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
     const minDelivery = d.methods.filter((x) => x.active).map((x) => ({ x, q: quote(x, m.price, false) })).sort((a, b) => a.q.price - b.q.price)[0];
     const body = html`
     <section class="wrap pdp">
-      <nav class="crumbs" aria-label="Путь"><a href="/">Главная</a>${icon('chevron-right')}<a href="/catalog?dept=${DEPARTMENTS[m.dept].slug}">${DEPARTMENTS[m.dept].title}</a>${m.type ? html`${icon('chevron-right')}<a href="/catalog?type=${encodeURIComponent(m.type)}">${m.type}</a>` : ''}${icon('chevron-right')}<span>${m.title}</span></nav>
+      <nav class="crumbs" aria-label="Путь">${crumbs.map(([n, u]) => html`<a href="${u}">${n}</a>${icon('chevron-right')}`)}<span>${m.title}</span></nav>
       <div class="pdp__cols">
         <div class="gallery" data-gallery>
           <div class="gallery__main">
@@ -707,7 +740,7 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
       ${related.length ? html`<section class="block block--tight"><div class="block__head"><div><p class="eyebrow">Вам может понравиться</p><h2>Похожие модели</h2></div></div>
         <div class="grid">${related.map((x) => card(x))}</div></section>` : ''}
     </section>`;
-    send(req, res, { title: m.title + (m.colorway ? ` «${m.colorway}»` : ''), body, bodyClass: 'page-pdp', canonical: `/p/${m.slug}`, og: m.cover ? { image: photoUrl(m.cover, 640) } : null, jsonLd,
+    send(req, res, { title: m.title + (m.colorway ? ` «${m.colorway}»` : '') + (m.inStock ? ` - купить за ${rub(m.price)}` : ''), body, bodyClass: 'page-pdp', canonical: `/p/${m.slug}`, og: m.cover ? { image: photoUrl(m.cover, 640) } : null, jsonLd,
       description: `${m.fullName}: ${rub(m.price)}${m.inStock ? ', в наличии' : ''}. Оригинал, доставка по России и самовывоз.` });
     } catch (e) { next(e); }
   });
@@ -866,14 +899,4 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
     } catch (e) { next(e); }
   });
 
-  // ---------- sitemap ----------
-  app.get('/sitemap.xml', async (req, res, next) => {
-    try {
-      await catalog.ensure();
-      const base = cfg.publicUrl || `${req.protocol}://${req.get('host')}`;
-      const urls = ['/', '/catalog', '/brands', '/contacts', '/delivery', '/razmery', ...(await pages.all()).filter((p) => p.published && p.body.trim()).map((p) => `/info/${p.slug}`), ...catalog.models.filter((m) => m.inStock).slice(0, 40000).map((m) => `/p/${m.slug}`)];
-      res.type('application/xml').send('<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' +
-        urls.map((u) => `<url><loc>${base}${encodeURI(u)}</loc></url>`).join('') + '</urlset>');
-    } catch (e) { next(e); }
-  });
 };

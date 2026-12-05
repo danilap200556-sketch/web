@@ -11,7 +11,7 @@ const { SOCIALS, socialUrl, BADGES, DEFAULT_BADGES, mapFor } = require('../site'
 const KIND = { pickup: 'Самовывоз', courier: 'Курьер', tc: 'Транспортная компания' };
 const money = (v) => { const n = parseFloat(String(v ?? '').replace(',', '.').replace(/\s/g, '')); return Number.isFinite(n) && n >= 0 ? Math.min(n, 1e7) : 0; };
 
-module.exports = function mount({ db, auth, render, fmt, router, settings, delivery, notifier, carriers, cfg, payments, sms, mail, bot, catalog }) {
+module.exports = function mount({ db, auth, render, fmt, router, settings, delivery, notifier, carriers, cfg, payments, sms, mail, bot, catalog, seo }) {
   // ---------- Доставка и оплата ----------
   router.get('/delivery', auth.require('delivery'), async (req, res, next) => {
     try {
@@ -430,6 +430,7 @@ module.exports = function mount({ db, auth, render, fmt, router, settings, deliv
         </form>
       </section>
       ${footerCard(req, s)}
+      ${await seoCard(req, s)}
       <section class="card card--pad"><h2>Откуда берутся товары</h2>
         <p>Модели, цены, фото и остатки сайт читает из общей базы приложения «Склад» (только чтение) и обновляет раз в полминуты. Размеры одной модели склеиваются по артикулу: <code>DD1391-100_42</code> - модель <code>DD1391-100</code>, размер 42. Заказы с сайта держат товар в резерве, пока их не отправили: после отправки списывайте его в приложении.</p>
         <p class="muted">Цены меняются в приложении. Здесь они не правятся.</p></section>
@@ -450,6 +451,46 @@ module.exports = function mount({ db, auth, render, fmt, router, settings, deliv
       await settings.set({ shopName: str(b.shopName, 40) || 'Магазин', phone: str(b.phone, 40), email: str(b.email, 80), hours: str(b.hours, 80), address: str(b.address, 160),
         telegram: tg, legal: { ...(s0.legal || {}), ogrnip, address: str(b.legalAddress, 200), about: str(b.about, 200) } });
       res.flash('ok', 'Настройки сохранены');
+      res.redirect('/admin/settings');
+    } catch (e) { next(e); }
+  });
+
+  // ---------- Поисковики: подтверждение сайта в Яндекс.Вебмастере и Google Search Console, IndexNow ----------
+  // В поле можно вставить и сам код, и всю строку <meta name="yandex-verification" content="..."> - код из неё достаём сами
+  const verCode = (v) => { const t = String(v || '').trim(); const m = t.match(/content\s*=\s*["']([^"']+)["']/i); return (m ? m[1] : t).replace(/[^\w-]/g, '').slice(0, 100); };
+  async function seoCard(req, s) {
+    const st = seo ? await seo.status() : null;
+    const v = s.seo || {};
+    const site = cfg.publicUrl || '';
+    const chip = (ok, yes, no) => html`<span class="chip ${ok ? 'chip--green' : 'chip--gray'}">${ok ? yes : no}</span>`;
+    return html`<section class="card card--pad"><h2>Поисковики: Яндекс и Google</h2>
+      <p class="muted">Чтобы магазин находили в поиске: добавьте сайт в <a href="https://webmaster.yandex.ru/" target="_blank" rel="noopener">Яндекс.Вебмастер</a> и <a href="https://search.google.com/search-console" target="_blank" rel="noopener">Google Search Console</a>,
+        выберите подтверждение «Метатег», скопируйте код сюда и сохраните. Затем там же нажмите «Проверить» и добавьте карту сайта ${site ? html`<code>${site}/sitemap.xml</code>` : html`<code>/sitemap.xml</code>`}.</p>
+      <p>${chip(Boolean(site), `Адрес сайта: ${site}`, 'Адрес сайта не задан (PUBLIC_URL в .env)')}
+        ${st ? chip(st.on, 'Новые страницы сразу сообщаются Яндексу (IndexNow)', 'IndexNow выключен') : ''}
+        ${st ? html`<span class="chip chip--gray">Страниц моделей и разделов: ${st.pages}</span>` : ''}
+        ${st && st.sent ? html`<span class="chip chip--gray">Отправлено в Яндекс: ${st.sent}${st.last ? ` · последний раз ${fmt.dateTime ? fmt.dateTime(st.last) : new Date(st.last).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' })}` : ''}</span>` : ''}</p>
+      ${st && st.error ? html`<p class="flash flash--err" role="alert">Ошибка IndexNow: ${st.error}</p>` : ''}
+      ${!site ? html`<p class="muted">Без адреса сайта поисковики получат ссылки с внутренним адресом сервера. Впишите на сервере в файл <code>.env</code> строку <code>PUBLIC_URL=https://ваш-домен.ru</code> и перезапустите сайт.</p>` : ''}
+      <form method="post" action="/admin/settings/seo" class="mform__grid">${req.adminCsrf}
+        <label class="field">Код Яндекс.Вебмастера<input name="yandex" value="${v.yandex || ''}" maxlength="300" placeholder="например 1a2b3c4d5e6f7a8b"></label>
+        <label class="field">Код Google Search Console<input name="google" value="${v.google || ''}" maxlength="300" placeholder="например AbCdEf…"></label>
+        <div class="mform__foot"><button class="btn btn--primary" type="submit">Сохранить</button>
+          ${st && st.on ? html`<button class="btn" type="submit" formaction="/admin/settings/seo/ping">Отправить новые страницы в Яндекс сейчас</button>` : ''}</div>
+      </form></section>`;
+  }
+  router.post('/settings/seo', auth.require('settings'), async (req, res, next) => {
+    try {
+      const s0 = await settings.get();
+      await settings.set({ seo: { ...(s0.seo || {}), yandex: verCode(req.body.yandex), google: verCode(req.body.google) } });
+      res.flash('ok', 'Коды сохранены. Теперь нажмите «Проверить» в Вебмастере и Search Console');
+      res.redirect('/admin/settings');
+    } catch (e) { next(e); }
+  });
+  router.post('/settings/seo/ping', auth.require('settings'), async (req, res, next) => {
+    try {
+      const r = seo ? await seo.pingIndexNow({ force: true }) : { skipped: 'off' };
+      res.flash(r.error ? 'err' : 'ok', r.error ? `Яндекс не принял: ${r.error}` : r.skipped ? 'IndexNow выключен: нужен адрес сайта PUBLIC_URL' : r.sent ? `Отправлено страниц: ${r.sent}` : 'Новых страниц нет: все уже отправлены');
       res.redirect('/admin/settings');
     } catch (e) { next(e); }
   });

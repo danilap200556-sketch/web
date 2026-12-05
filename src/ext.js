@@ -31,7 +31,9 @@ const BRANDS = ['Apple', 'Samsung', 'Dyson', 'Xiaomi', 'DJI', 'Garmin', 'GoPro',
   'Nikon', 'Fujifilm', 'Harman Kardon', 'Bang & Olufsen', 'Meta', 'Oura', 'Steam', 'Valve', 'Logitech', 'Razer', 'HyperX', 'Tecno', 'Infinix', 'Poco'];
 const ALIASES = [[/\b(iphone|ipad|macbook|imac|airpods|airtag|apple watch|magsafe|homepod|vision pro|mac mini|mac studio)\b/i, 'Apple'],
   [/\b(galaxy|odyssey)\b/i, 'Samsung'], [/\b(redmi|poco|mi band|xiaomi)\b/i, 'Xiaomi'], [/\b(osmo|mavic|mini 4|mini 5|avata|dji)\b/i, 'DJI'],
-  [/\b(supersonic|airwrap|airstrait|corrale|purifier|v8|v10|v11|v12|v15|gen5)\b/i, 'Dyson'], [/\b(hero\d*|max \d)\b/i, 'GoPro']];
+  [/\b(supersonic|airwrap|airstrait|corrale|purifier|v8|v10|v11|v12|v15|gen5)\b/i, 'Dyson'], [/\b(hero\d*|max \d)\b/i, 'GoPro'],
+  [/(dualsense|playstation|\bps5\b|\bps4\b)/i, 'Sony'], [/\bxbox\b/i, 'Microsoft'], [/(?:nintendo|\bns2\b|switch\s*2)/i, 'Nintendo'], [/яндекс/i, 'Яндекс'],
+  [/(oculus|\bquest\s*\d)/i, 'Meta'], [/\bwhoop\b/i, 'WHOOP'], [/\bplaud\b/i, 'Plaud'], [/\binstax\b/i, 'Fujifilm'], [/\bremax\b/i, 'Remax'], [/\bbenks\b/i, 'Benks']];
 const SECTION_BRAND = { 'tekhnika-apple': 'Apple', 'tekhnika-samsung': 'Samsung', 'tekhnika-dyson': 'Dyson', 'tekhnika-xiaomi': 'Xiaomi', 'tekhnika-dji': 'DJI', garmin: 'Garmin', 'tekhnika-gopro': 'GoPro' };
 
 function detectBrand(title, section = '') {
@@ -42,25 +44,48 @@ function detectBrand(title, section = '') {
 }
 
 // Тип для фильтра «Тип»: по ключевым словам названия
+// Порядок проверки важен: игры и геймпады раньше приставок («Геймпад Xbox» - геймпад), смартфоны по линейкам без слова «смартфон»
 const TYPES = [
   ['VR-очки', /(\bvr\b|vr-|виртуальн|quest\b|vision pro|oculus)/i],
-  ['Смартфоны', /(смартфон|телефон|iphone)/i], ['Планшеты', /(планшет|ipad|tab\b)/i], ['Компьютеры и ноутбуки', /(ноутбук|macbook|компьютер|моноблок|imac|mac mini|mac studio)/i],
-  ['Часы и браслеты', /(часы|браслет|watch|band\b)/i], ['Наушники', /(наушник|airpods|гарнитур|buds)/i], ['Колонки и звук', /(колонк|акустик|саундбар|homepod|микрофон)/i],
-  ['Камеры и дроны', /(камер|дрон|квадрокоптер|osmo|gopro|hero|стабилизатор|insta360)/i], ['Техника для дома', /(пылесос|фен|стайлер|выпрямител|очистител|увлажнител|робот|мультистайлер|завивк)/i],
+  ['Игры', /(\((?:ps[45]|nintendo switch[^)]*|xbox[^)]*)[,)]|^(?:диск|картридж)\s+(?:ps|ns|nintendo|xbox)|субтитр|русская версия|английская версия|аккаунт ea|ps plus|game pass)/i],
+  ['Геймпады и рули', /(^(?:геймпад|джойстик|руль)|dualsense|(?<![a-z])controller(?![a-z])|logitech g\s?\d{2,3}|driving force)/i],
+  ['Смартфоны', /(смартфон|телефон|iphone|galaxy\s*(?:[asm]\d|z\s*f)|pixel\s*\d|oneplus\s*\d|xiaomi\s*\d|redmi(?!\s*(?:pad|buds|watch|band))|(?<![a-z])poco(?![a-z])|honor\s*\d|nothing phone)/i], ['Планшеты', /(планшет|ipad|tab\b|(?:redmi|xiaomi|honor|huawei)\s*pad)/i], ['Компьютеры и ноутбуки', /(ноутбук|macbook|компьютер|моноблок|imac|mac mini|mac studio)/i],
+  ['Часы и браслеты', /(часы|браслет|watch|band\b|fitbit|whoop|(?<![a-z])oura(?![a-z])|smart ring|умное кольцо)/i], ['Наушники', /(наушник|airpods|гарнитур|buds|pulse explore)/i], ['Колонки и звук', /(колонк|акустик|саундбар|homepod|микрофон)/i],
+  ['Камеры и дроны', /(камер|дрон|квадрокоптер|osmo|gopro|hero|стабилизатор|insta360|instax|фотоаппарат|powershot)/i], ['Техника для дома', /(пылесос|фен|стайлер|выпрямител|очистител|увлажнител|робот|мультистайлер|завивк)/i],
   ['Телевизоры и мониторы', /(телевизор|монитор|проектор)/i], ['Игровые приставки', /(playstation|xbox|nintendo|приставк|steam deck|джойстик|геймпад)/i],
   ['Аксессуары', /(аксессуар|кабель|адаптер|зарядк|чехол|стилус|pencil|клавиатур|мышь|метка|airtag|держател|штатив|пленк|стекло|переходник|блок питания|ремешок|powerbank|павербанк|аккумулятор)/i],
 ];
-const TYPE_NAMES = TYPES.map(([t]) => t);   // порядок типов (прайс электроники в Telegram идёт в этом порядке)
+// Порядок категорий для покупателя (кнопки в каталоге, прайс в Telegram) и значки к ним
+const TYPE_NAMES = ['Смартфоны', 'Планшеты', 'Компьютеры и ноутбуки', 'Часы и браслеты', 'Наушники', 'Колонки и звук', 'Игровые приставки', 'Геймпады и рули', 'Игры',
+  'VR-очки', 'Камеры и дроны', 'Телевизоры и мониторы', 'Техника для дома', 'Аксессуары', 'Другая электроника'];
+const TYPE_ICON = {
+  Смартфоны: '📱', Планшеты: '📲', 'Компьютеры и ноутбуки': '💻', 'Часы и браслеты': '⌚', Наушники: '🎧', 'Колонки и звук': '🔊', 'Игровые приставки': '🕹️',
+  'Геймпады и рули': '🎮', Игры: '💿', 'VR-очки': '🥽', 'Камеры и дроны': '📷', 'Телевизоры и мониторы': '🖥️', 'Техника для дома': '🏠', Аксессуары: '🔌', 'Другая электроника': '📦',
+};
+const typeRank = (t) => { const i = TYPE_NAMES.indexOf(t); return i < 0 ? TYPE_NAMES.length : i; };
 const typeOfTitle = (title) => { for (const [t, re] of TYPES) if (re.test(title)) return t; return 'Другая электроника'; };
 // Тип товара: по названию; если название ничего не говорит («Series 12 46mm»), по разделу сайта (идём от самого вложенного)
 // Аксессуар определяется раньше типа по ключевым словам: «Чехол для iPhone 16» - это чехол, а не смартфон.
-const ACCESSORY_NOUN = /^(?:\S+\s+)?(?:чехл|ремеш|защитн|стекл|пл[её]нк|кабел|держател|подставк|клавиатур|зар[яю]дн|адаптер|переходник|бампер|кейс|футляр|наклейк|брелок|стилус|док-станц|сетев|автомобильн)/i;
+const ACCESSORY_NOUN = /^(?:\S+\s+)?(?:keyboard|чех[ол]|ремеш|защитн|стекл|пл[её]нк|кабел|держател|подставк|клавиатур|зар[яю]дн|адаптер|переходник|бампер|кейс|футляр|наклейк|брелок|стилус|док-станц|сетев|автомобильн|евровилк|аквабокс|комплект креплен|карта памяти|картридж\S*\s+instax|сзу\b|кожан|кевлар|пластиков|прозрачн|глянцев)/i;
+// Разделы поставщика, записанные латиницей (берутся из адреса страницы)
+const SECTION_TRANSLIT = [['Компьютеры и ноутбуки', /kompyuter|noutbuk|rabochie_stantsii/i], ['Смартфоны', /smartfon|telefon/i], ['Планшеты', /planshet/i],
+  ['Часы и браслеты', /chasy|treker|braslet/i], ['Наушники', /naushnik/i], ['Колонки и звук', /kolonk|stantsi|akustik/i], ['Игры', /igry/i],
+  ['Игровые приставки', /pristavk|konsol/i], ['Телевизоры и мониторы', /televizor|monitor/i], ['Камеры и дроны', /kamer|kvadrokopter/i], ['VR-очки', /(^|_)vr/i]];
+// Название начинается с вида техники («Игровая приставка Sony PlayStation Portal») - это сама техника, даже если поставщик положил её к аксессуарам
+const DEVICE_NOUN = /^(?:\S+\s+)?(?:игров\S*\s+(?:приставк|консол)|портативн\S*\s+(?:игров|консол)|смартфон|телефон|планшет|ноутбук|наушник|умн\S*\s+(?:часы|колонк)|очки|телевизор|монитор|геймпад|джойстик|игровой руль)/i;
 const typeOfRow = (title, section = '') => {
   const last = String(section).split('>').pop() || '';
-  if (/аксессуар|aksessuar/i.test(last) || ACCESSORY_NOUN.test(String(title).trim())) return 'Аксессуары';
+  const name = String(title).trim();
+  if (ACCESSORY_NOUN.test(name)) return 'Аксессуары';
+  if (DEVICE_NOUN.test(name)) { const d = typeOfTitle(name); if (d !== 'Другая электроника') return d; }
+  if (/аксессуар|aksessuar/i.test(last)) return 'Аксессуары';
   const t = typeOfTitle(title);
   if (t !== 'Другая электроника') return t;
-  for (const part of String(section).split('>').reverse()) { const x = typeOfTitle(part); if (x !== 'Другая электроника') return x; }
+  for (const part of String(section).split('>').reverse()) {
+    const x = typeOfTitle(part);
+    if (x !== 'Другая электроника') return x;
+    for (const [tt, re] of SECTION_TRANSLIT) if (re.test(part)) return tt;   // раздел из адреса латиницей: kompyutery/igrovye_kompyutery
+  }
   return t;
 };
 
@@ -134,4 +159,4 @@ function buildExtModels(rows, { markupPct = 0, baseUrl = '', showOldPrice = fals
   return out;
 }
 
-module.exports = { TYPE_NAMES, EXT_BASE, OWN_BASE, SITE_PHOTO_BASE, PRE_BASE, isPrePid, EXT_STOCK, extPid, isExtPid, isOwnPid, extPhoto, parseExtPhoto, detectBrand, typeOfTitle, typeOfRow, buildExtModels, markup, priceOf };
+module.exports = { TYPE_NAMES, TYPE_ICON, typeRank, EXT_BASE, OWN_BASE, SITE_PHOTO_BASE, PRE_BASE, isPrePid, EXT_STOCK, extPid, isExtPid, isOwnPid, extPhoto, parseExtPhoto, detectBrand, typeOfTitle, typeOfRow, buildExtModels, markup, priceOf };

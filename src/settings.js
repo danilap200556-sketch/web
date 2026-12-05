@@ -30,7 +30,9 @@ function defaults(cfg) {
     freeShippingNote: true,       // показывать порог бесплатной доставки в шапке
     notifyEmail: '',
     loyalty: DEFAULT_LOYALTY,     // уровни и правила накопительной скидки покупателей (админка «Лояльность»)
-    electronics: { markupPct: 0, showOldPrice: false },  // наценка к ценам партнёра, % (0 - цена как у партнёра)
+    // наценка к ценам партнёра, % (0 - цена как у партнёра); merge - один товар у нескольких поставщиков показывать один раз,
+    // pick - какого поставщика показывать: max - дороже, min - дешевле, avg - средняя цена (src/extmerge.js)
+    electronics: { markupPct: 0, showOldPrice: false, merge: true, pick: 'max' },
     // Оплата. Ссылка СБП (QR НСПК) и реквизиты правятся в админке («Настройки»). Нужны для QR-кода, перевода по реквизитам и платёжки.
     payment: {
       sbpEnabled: true,

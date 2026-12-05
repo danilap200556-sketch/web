@@ -8,6 +8,7 @@ const { card, pagination, photoUrl, countLabel, priceBlock, favBtn, favSlugs, te
 const { socialList, renderText } = require('../site');
 const { guideBlock, guidePage, sizeGuideButton } = require('../sizecharts');
 const { grid, chartForFilter, convert } = require('../sizegrid');
+const { typeRank, TYPE_ICON } = require('../ext');
 const { parseEu } = require('../sizecharts');
 const { quote, PAY_METHODS } = require('../delivery');
 
@@ -319,6 +320,10 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
     };
     const fam = SPEC_FACETS.find((f) => f.param === 'fam');
     const out = [];
+    // Аксессуары: вместо «Линейка» - «Вид» (стёкла, чехлы, зарядки…) и «Для устройства» (iPhone 17 Pro, Galaxy S25…)
+    if (c.types.length === 1 && c.types[0] === 'Аксессуары') {
+      return [row({ ...SPEC_FACETS.find((f) => f.param === 'acc'), title: 'Вид' }), row(SPEC_FACETS.find((f) => f.param === 'for'))];
+    }
     if (c.brands.length || c.types.length || c.fams.length) out.push(row(fam));
     if (c.fams.length) for (const sf of SPEC_FACETS.filter((f) => ROW_SPECS.includes(f.param))) out.push(row(sf));
     return out;
@@ -329,7 +334,8 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
     if (c.dept !== DEPARTMENTS.electronics.slug) return '';
     const pool = catalog.models.filter((m) => m.dept === 'electronics' && (!c.inStock || m.inStock));
     const count = (list, key) => { const mp = new Map(); for (const m of list) if (m[key]) mp.set(m[key], (mp.get(m[key]) || 0) + 1); return [...mp].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'ru')); };
-    const types = count(pool, 'type');
+    // Категории - в привычном для покупателя порядке (смартфоны, планшеты, ноутбуки…), а не по числу товаров
+    const types = count(pool, 'type').sort((a, b) => typeRank(a[0]) - typeRank(b[0]));
     const brands = count(c.types.length ? pool.filter((m) => c.types.includes(m.type)) : pool, 'brand').slice(0, 24);
     // Адрес кнопки: текущие параметры без страницы; ключ key становится равным val, а у активной кнопки убирается
     // При смене «родителя» выбранное в зависимых сбрасывается: сменили бренд или категорию - линейка и характеристики прежнего выбора не нужны
@@ -349,7 +355,7 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
       : html`<a href="${href(key, val, reset)}">${label} <i>${n}</i></a>`);
     if (!types.length) return '';
     return html`<nav class="quickbar" aria-label="Категории и бренды электроники">
-      <div class="quickbar__row">${btn('type', '', pool.length, !c.types.length, 'Все', true)}${types.map(([t, n]) => btn('type', t, n, c.types.includes(t)))}</div>
+      <div class="quickbar__row quickbar__row--types">${btn('type', '', pool.length, !c.types.length, 'Все', true)}${types.map(([t, n]) => btn('type', t, n, c.types.includes(t), html`<span class="quickbar__ic" aria-hidden="true">${TYPE_ICON[t] || '📦'}</span>${t}`))}</div>
       ${brands.length > 1 ? html`<div class="quickbar__row quickbar__row--brands"><span class="quickbar__t">Бренды</span>${brands.map(([b, n]) => btn('brand', b, n, c.brands.includes(b)))}</div>` : ''}
       ${specRows(c, r, btn)}
     </nav>`;
@@ -418,7 +424,7 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
           <form method="get" action="/catalog" data-autosubmit data-count-form>
             ${hidden('q', c.q)}${hidden('dept', c.dept)}${hidden('sort', c.sort !== 'popular' ? c.sort : '')}
             ${f.types.length > 1 ? html`<details class="fgroup" open><summary>Тип</summary>
-              <div class="fgroup__body">${f.types.map(([t, n]) => html`<label class="check"><input type="checkbox" name="type" value="${t}" ${c.types.includes(t) ? raw('checked') : ''}><span>${t}</span><i>${n}</i></label>`)}</div></details>` : ''}
+              <div class="fgroup__body">${(c.dept === DEPARTMENTS.electronics.slug ? [...f.types].sort((a, b) => typeRank(a[0]) - typeRank(b[0])) : f.types).map(([t, n]) => html`<label class="check"><input type="checkbox" name="type" value="${t}" ${c.types.includes(t) ? raw('checked') : ''}><span>${t}</span><i>${n}</i></label>`)}</div></details>` : ''}
             ${f.sizes.length ? html`<details class="fgroup" open data-sizesys-scope><summary>Размер</summary>
               ${fchart && f.sizes.some(([s]) => Number.isFinite(parseEu(s))) ? html`<div class="sizesys sizesys--sm" role="tablist" aria-label="Система размеров">${[['eu', 'EU'], ['us', 'US'], ['ru', 'RU'], ['cm', 'СМ']].map(([k, t], i) => html`<button type="button" role="tab" class="sizesys__b${i ? '' : ' is-active'}" data-size-sys="${k}" aria-selected="${i ? 'false' : 'true'}">${t}</button>`)}</div>
               <p class="sizesys__note muted" data-sizesys-note hidden>US, RU и см - по сетке ${fchart.name}; у других брендов могут отличаться на пол-размера</p>` : ''}
@@ -475,6 +481,8 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
     try {
     const ctx = req.ctx;
     const m = catalog.bySlug.get(String(req.params.slug).toLowerCase());
+    // Ссылка на копию товара другого поставщика (склеены в один) - постоянная переадресация на показанный товар
+    if (m && m.slug !== String(req.params.slug).toLowerCase()) return res.redirect(301, `/p/${m.slug}${req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : ''}`);
     if (!m) return send(req, res, {
       title: 'Модель не найдена', noindex: true,
       body: html`<section class="wrap empty"><p class="eyebrow">Нет такой модели</p><h1>Эта пара уже недоступна</h1><p>Возможно, её убрали с продажи. Посмотрите похожие в каталоге.</p><p><a class="btn" href="/catalog">В каталог ${icon('arrow-right')}</a></p></section>`,

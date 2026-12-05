@@ -40,7 +40,7 @@ const SORT = { '': 'Сначала на сайте, по бренду', price: '
 // Части таблицы Excel: код и название есть всегда, остальное - по выбору (выгрузка и загрузка только цен, только остатков...)
 const PARTS = { info: 'Описание товара (тип, раздел, бренд, артикул, показ)', prices: 'Цены и скидки', stock: 'Остатки и размеры', photos: 'Фото (ссылки и имена для архива)' };
 const PART_FILE = { prices: 'ceny', stock: 'ostatki', photos: 'foto', info: 'opisanie' };
-const REASON = { manual: 'скрыта вручную', own_off: 'скрыт в «Свои товары»', no_photo: 'нет фото', no_price: 'нет цены', note_only: 'только размеры с пометками' };
+const REASON = { merged: 'склеен: показан у другого поставщика', manual: 'скрыта вручную', own_off: 'скрыт в «Свои товары»', no_photo: 'нет фото', no_price: 'нет цены', note_only: 'только размеры с пометками' };
 
 // «12 990», «12990,50» -> число; пусто -> null; мусор -> { error }
 function parsePrice(v) {
@@ -476,7 +476,10 @@ module.exports = function mount({ db, cfg, auth, render, router, catalog, media,
           <dt>Код</dt><dd><code>${m.key}</code></dd>
           <dt>Цена на сайте</dt><dd><b>${m.price ? rub(m.price) : '—'}</b>${m.oldPrice ? html` <s class="muted">${rub(m.oldPrice)}</s>` : ''}</dd>
           <dt>Остаток</dt><dd>${num(m.qty)}${m.sizes.length > 1 || (m.sizes[0] && m.sizes[0].size) ? html` <span class="muted">(${sizesText(m)})</span>` : ''}</dd>
-          <dt>На сайте</dt><dd>${m.hidden ? html`<span class="chip chip--gray">${REASON[m.hideReason] || 'скрыта'}</span> <a class="link" href="/admin/showcase?q=${encodeURIComponent(m.title)}">показ - в «Витрина и каталог»</a>` : html`<a href="/p/${m.slug}" target="_blank" rel="noopener">открыть на сайте</a>`}</dd>
+          <dt>На сайте</dt><dd>${m.hideReason === 'merged' ? html`<span class="chip chip--gray">${REASON.merged}</span> ${(() => { const to = catalog.byKey && catalog.byKey.get(m.mergedInto); return to ? html`<a class="link" href="/admin/products/item?key=${encodeURIComponent(to.key)}">показанный товар</a>` : ''; })()}`
+            : m.hidden ? html`<span class="chip chip--gray">${REASON[m.hideReason] || 'скрыта'}</span> <a class="link" href="/admin/showcase?q=${encodeURIComponent(m.title)}">показ - в «Витрина и каталог»</a>` : html`<a href="/p/${m.slug}" target="_blank" rel="noopener">открыть на сайте</a>`}</dd>
+          ${m.mergedFrom ? html`<dt>У поставщиков</dt><dd>${m.mergedFrom.map((o, i) => html`${i ? html`<br>` : ''}${o.key === m.key ? html`<b>✓ ` : ''}${(partner && partner.get && partner.get(o.source) || {}).name || o.source}: ${rub(o.price)}${o.inStock ? '' : ' (нет в наличии)'}${o.key === m.key ? html`</b>` : ''}`)}
+            <br><span class="muted">Какого поставщика показывать - в «Электроника» → «Один товар у нескольких поставщиков».</span></dd>` : ''}
         </dl>
       </section>
       <section class="card card--pad"><h2>Фото</h2>

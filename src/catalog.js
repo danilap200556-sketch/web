@@ -5,9 +5,11 @@
 const { buildModels, DEPARTMENTS } = require('./model');
 const { buildExtModels, SITE_PHOTO_BASE } = require('./ext');
 const { loadOwn, buildOwnModels } = require('./own');
-const { parseSpecs, SPEC_FACETS, SPEC_PARAMS, numOf } = require('./specs');
+const { parseSpecs, kindOfTitle, SPEC_FACETS, SPEC_PARAMS, numOf } = require('./specs');
+const KIND_TYPE = { phone: 'Смартфоны', tablet: 'Планшеты', watch: 'Часы и браслеты', mac: 'Компьютеры и ноутбуки' };
 const { preorderable, preSize } = require('./sizegrid');
 const { modelLine } = require('./modelline');
+const { mergeExt } = require('./extmerge');
 
 const PAGE_SIZE = 24;
 // Заказы в этих статусах держат товар в резерве: из остатка склада вычитаем, пока склад не списал его сам
@@ -234,6 +236,8 @@ class Catalog {
       if (!m.hideReason && m.noteOnly) m.hideReason = 'note_only'; // все размеры с пометками в артикуле (без коробки, один кроссовок...)
       if (!m.hideReason && !m.price) m.hideReason = 'no_price'; // без цены продавать нельзя
       m.hidden = !!m.hideReason;
+      // Электроника без понятной категории по названию и разделу поставщика: категория по линейке («Galaxy S26» - смартфон, «Mac mini» - компьютер)
+      if (m.dept === 'electronics' && m.type === 'Другая электроника') m.type = KIND_TYPE[kindOfTitle(m.fullName || m.title)] || m.type;
       m.specs = m.dept === 'electronics' ? parseSpecs({ title: m.fullName || m.title, type: m.type }) : {};
       // Jordan - отдельный бренд: всё из Nike со словом «Jordan» в названии (Air Jordan 1, Jordan 4, одежда Jordan)
       if (!m.ext && /^nike$/i.test(m.brand || '') && /\bjordan\b/i.test(`${m.model || ''} ${m.fullName || m.title || ''}`)) m.brand = 'Jordan';
@@ -243,12 +247,22 @@ class Catalog {
       indexModel(m);
       models.push(m);
     }
+    // Один товар у нескольких поставщиков электроники - на сайте один раз, по правилу из админки (дороже / дешевле / средняя)
+    const ecfg = cfg.electronics || {};
+    this.mergeGroups = ecfg.merge === false ? [] : mergeExt(models, { pick: ecfg.pick || 'max' });
     this.allModels = models; // с учётом скрытых - для админки
     this.models = models.filter((m) => !m.hidden);
     this.bySlug = new Map(this.models.map((m) => [m.slug, m]));
     this.byKey = new Map(models.map((m) => [m.key, m]));
     this.byProduct = new Map();
     for (const m of models) for (const s of m.sizes) this.byProduct.set(s.id, { model: m, size: s });
+    // Скрытая копия склеенного товара: её ссылка и номер в корзине ведут на показанный товар (поставщик сменился - у покупателя ничего не пропадает)
+    for (const m of models) {
+      const to = m.mergedInto && this.byKey.get(m.mergedInto);
+      if (!to || to.hidden) continue;
+      if (!this.bySlug.has(m.slug)) this.bySlug.set(m.slug, to);
+      for (const s of m.sizes) this.byProduct.set(s.id, { model: to, size: to.sizes[0] });
+    }
     // Под заказ: номер размера ведёт к модели и цене модели; заказать можно, пока модель обувная и видима, а «под заказ» включён
     this.preorderCfg = cfg.preorder || null;
     for (const r of preRows) this.addPre(r);

@@ -1,5 +1,5 @@
 'use strict';
-// Поддельные biggeek.ru, hozyaingorbushki.ru и прайс-файл store77.net для тестов. Страницы товаров - настоящие страницы этих магазинов
+// Поддельные biggeek.ru, hozyaingorbushki.ru, storedima.ru, 2cent.ru и прайс-файл store77.net для тестов. Страницы товаров - настоящие страницы этих магазинов
 // (сохранены в test/fixtures/shops, урезаны: без меню, подвала, иконок и лишних скриптов, сжаты gzip).
 // st.edit[путь] = (html) => html - подменить страницу (цена изменилась, товар пропал); st.gone - адреса, которые отвечают 404.
 const http = require('node:http');
@@ -25,6 +25,21 @@ const HOZYAIN_PAGES = {
   '/product/samsung-galaxy-s25-ultra-12-256gb-titanium-pinkgold/': 'hozyain-galaxy-preorder',
   '/product/samsung-galaxy-s25-ultra-12-256gb-titanium-black/': 'hozyain-galaxy-s25-ultra',
   '/product/konstruktor-lego-ideas-21376-orange-cat/': 'hozyain-lego',
+};
+
+const STOREDIMA_PAGES = {
+  '/shop/apple/iphone/17-pro-max/iphone-17-pro-max-512gb-orange-sim-esim-singapore-active-sealed/': 'storedima-iphone-preactive',
+  '/shop/apple/iphone/17/iphone-17-256gb-lavender-esim-japan/': 'storedima-iphone-new',
+  '/shop/apple/watch/apple-watch-ultra-3-49-mm-milanese-loop/': 'storedima-watch-variants',
+  '/shop/aksessuary/adapter-pitaniya-magsafe-2/': 'storedima-adapter-variants',
+  '/shop/aksessuary/chehol-apple-magsafe-dlya-iphone-15-silikon-kopiya/': 'storedima-copy',
+  '/shop/gadzhety/besprovodnoj-pylesos-dyson-gen5-detest-absolute/': 'storedima-vacuum',
+};
+const TWOCENT_PAGES = {
+  '/product/smartfon-apple-iphone-17e-256gb-dual-sim-white-46260/': '2cent-iphone-preorder',
+  '/product/smartfon-apple-iphone-18-pro-256gb-esim-burgundy-46375/': '2cent-iphone-instock',
+  '/product/naushniki-apple-airpods-4-anc-color-lavender/': '2cent-airpods',
+  '/product/chehol-airity-year-of-the-horse-iphone-18-pro-max-red/': '2cent-case',
 };
 
 async function serve(handler) {
@@ -80,6 +95,40 @@ async function fakeHozyain() {
   return srv;
 }
 
+// storedima.ru: WordPress, карта сайта Yoast (индекс -> product-sitemap.xml, product-sitemap2.xml), robots.txt закрывает /wp- и адреса с ?
+async function fakeStoredima() {
+  let srv;
+  srv = await serve(({ u, send, st }) => {
+    const url = srv.url;
+    if (u === '/robots.txt') return send(200, 'text/plain', 'User-agent: *\nDisallow: /wp-\nDisallow: /*?\nDisallow: /shop/aksessuary/secret-\nSitemap: /sitemap_index.xml\n');
+    if (u === '/sitemap_index.xml') return send(200, 'application/xml', `<sitemapindex>${['post', 'page', 'product', 'product2', 'product_cat'].map((n) => `<sitemap><loc>${url}/${n.replace('product2', 'product')}-sitemap${n === 'product2' ? '2' : ''}.xml</loc></sitemap>`).join('')}</sitemapindex>`);
+    if (u === '/post-sitemap.xml' || u === '/page-sitemap.xml' || u === '/product_cat-sitemap.xml') return send(200, 'application/xml', `<urlset><url><loc>${url}/blog/x/</loc></url><url><loc>${url}/shop/apple/</loc></url></urlset>`);
+    const keys = Object.keys(STOREDIMA_PAGES);
+    if (u === '/product-sitemap.xml') return send(200, 'application/xml', `<urlset>${[`${url}/shop/`, ...keys.slice(0, 3).map((p) => url + p)].map((l) => `<url><loc>${l}</loc></url>`).join('')}</urlset>`);
+    if (u === '/product-sitemap2.xml') return send(200, 'application/xml', `<urlset>${[...keys.slice(3).map((p) => url + p), `${url}/shop/aksessuary/secret-thing/`, `${url}/shop/uncategorized/test/`].map((l) => `<url><loc>${l}</loc></url>`).join('')}</urlset>`);
+    if (STOREDIMA_PAGES[u]) return send(200, 'text/html', page(st, u, STOREDIMA_PAGES));
+    return send(404, 'text/plain', 'нет такой страницы');
+  });
+  return srv;
+}
+
+// 2cent.ru: одна карта sitemap-1.xml со всем подряд (LEGO, плиты, контакты) - берём только электронику по адресу
+async function fakeTwocent() {
+  let srv;
+  srv = await serve(({ u, send, st }) => {
+    const url = srv.url;
+    if (u === '/robots.txt') return send(200, 'text/plain', 'User-Agent: *\nDisallow: /cart\nDisallow: /*?\nSitemap: https://2cent.ru/sitemap-1.xml\n');
+    if (u === '/sitemap-1.xml') {
+      const locs = [`${url}/contacts/moskva/`, `${url}/catalog/smartfony-9437/`, ...Object.keys(TWOCENT_PAGES).map((p) => url + p),
+        `${url}/product/konstruktor-lego-technic-peugeot-9x8-24h/`, `${url}/product/indukcionnaya-varochnaya-panel-siemens/`];
+      return send(200, 'application/xml', `<urlset>${locs.map((l) => `<url><loc>${l}</loc></url>`).join('')}</urlset>`);
+    }
+    if (TWOCENT_PAGES[u]) return send(200, 'text/html', page(st, u, TWOCENT_PAGES));
+    return send(404, 'text/plain', 'нет такой страницы');
+  });
+  return srv;
+}
+
 // Прайс-файл в формате YML (как у Яндекс.Маркета). st.feed - функция (url) => xml, её можно подменить в тесте.
 const ymlOffer = ({ id, url, name, price, old = 0, available = true, cat = '3', pics = [], vendor = 'Apple' }) => `<offer id="${id}" available="${available}">
   <url>${url}</url><price>${price}</price>${old ? `<oldprice>${old}</oldprice>` : ''}<currencyId>RUR</currencyId><categoryId>${cat}</categoryId>
@@ -110,4 +159,4 @@ async function fakeStore77() {
   return srv;
 }
 
-module.exports = { fakeBiggeek, fakeHozyain, fakeStore77, fixture, storeFeed, BIGGEEK_PAGES, HOZYAIN_PAGES };
+module.exports = { fakeBiggeek, fakeHozyain, fakeStore77, fakeStoredima, fakeTwocent, fixture, storeFeed, BIGGEEK_PAGES, HOZYAIN_PAGES, STOREDIMA_PAGES, TWOCENT_PAGES };

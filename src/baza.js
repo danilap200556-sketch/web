@@ -98,7 +98,7 @@ async function discoverProducts({ page, base }) {
   return { items: productPaths(urls, base), files };
 }
 
-const DETAIL_EVERY_MS = 2 * 86400_000; // цены у магазина меняются часто: карточку перечитываем раз в двое суток
+const DETAIL_EVERY_MS = 20 * 3600_000; // цены у магазина меняются часто: карточку перечитываем не реже раза в сутки (с запасом - раз в 20 часов)
 
 const BAZA = {
   source: 'baza', name: 'BAZA (bazaplay.ru)', flag: 'BAZA_SYNC', defaultBase: 'https://bazaplay.ru',

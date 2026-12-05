@@ -1,12 +1,15 @@
 'use strict';
-// Источники электроники: Sergeev Electronics и bazaplay.ru. Каждый - отдельный сервис обхода (partner.js со своим профилем),
+// Источники электроники: Sergeev Electronics, bazaplay.ru, biggeek.ru, hozyaingorbushki.ru и store77.net (по прайс-файлу). Каждый - отдельный сервис обхода (partner.js со своим профилем),
 // здесь они собраны в один объект, чтобы каталог, заказы, фото и админка не зависели от числа источников.
 // Методы без указания источника (syncListings, syncDetails, status, tick, source, base) работают с первым источником - Sergeev.
 const { createPartner, SERGEEV } = require('./partner');
 const { BAZA } = require('./baza');
+const { BIGGEEK } = require('./biggeek');
+const { HOZYAIN } = require('./hozyain');
+const { STORE77 } = require('./store77');
 
 function createPartners(deps) {
-  const list = [createPartner(deps, SERGEEV), createPartner(deps, BAZA)];
+  const list = [SERGEEV, BAZA, BIGGEEK, HOZYAIN, STORE77].map((profile) => createPartner(deps, profile));
   const primary = list[0];
   const get = (source) => list.find((p) => p.source === source) || null;
   // Номер строки ext_products -> её источник (фото и карточки открывает сервис того сайта, откуда товар)

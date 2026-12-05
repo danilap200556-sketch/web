@@ -259,15 +259,17 @@ module.exports = function mount({ db, auth, render, fmt, router, settings, partn
           ${st.running === 'listing' ? chip('chip--blue', 'идёт обход каталога') : st.running === 'details' ? chip('chip--blue', 'идёт загрузка карточек') : st.running === 'images' ? chip('chip--blue', 'идёт проверка снимков') : ''}</p>
         <dl class="facts">
           <dt>Товаров в каталоге</dt><dd>${num(st.total)}, в наличии ${num(st.in_stock)}</dd>
-          ${st.bySitemap && st.found > st.total ? html`<dt>Найдено адресов на сайте</dt><dd>${num(st.found)} (цены и фото загружаются из карточек порциями: за минуту примерно 12 товаров; часть адресов - разделы и снятые с продажи товары, их на сайте не будет)</dd>` : ''}
-          <dt>С описанием и крупными фото</dt><dd>${num(st.with_details)} из ${num(st.total)} (остальные догружаются в фоне)</dd>
-          <dt>Последний обход каталога</dt><dd>${l && l.finishedAt ? html`${fmt.dateTime(l.finishedAt)}: ${st.bySitemap ? `адресов ${num(l.items)}` : `страниц ${num(l.pages)}, товаров ${num(l.items)}`}` : 'ещё не было'}</dd>
+          ${st.bySitemap && st.found > st.total ? html`<dt>Найдено адресов на сайте</dt><dd>${num(st.found)} (цены и фото загружаются из карточек порциями: за минуту примерно ${num(st.perMinute)} товаров; часть адресов - разделы и снятые с продажи товары, их на сайте не будет)</dd>` : ''}
+          ${st.byFeed ? '' : html`<dt>С описанием и крупными фото</dt><dd>${num(st.with_details)} из ${num(st.total)} (остальные догружаются в фоне)</dd>`}
+          ${st.bySitemap ? html`<dt>Цена и наличие проверены за сутки</dt><dd>${num(st.fresh_day)} из ${num(st.total)} (каждая карточка перечитывается раз в ${num(st.detailHours)} ч, перед заказом цена проверяется ещё раз)</dd>` : ''}
+          ${st.byFeed ? html`<dt>Прайс-файл</dt><dd>${st.feedSet ? 'ссылка задана, файл перечитывается раз в 6 часов' : html`ссылка не задана: сайт магазина закрыт проверкой «вы не робот», товары можно получать только по прайс-файлу (YML). Попросите у магазина ссылку и впишите её на сервере в <code>.env</code>: <code>STORE77_FEED_URL=ссылка</code>`}</dd>` : ''}
+          <dt>Последний обход каталога</dt><dd>${l && l.finishedAt ? html`${fmt.dateTime(l.finishedAt)}: ${st.bySitemap ? `адресов ${num(l.items)}` : st.byFeed ? `товаров в файле ${num(l.items)}` : `страниц ${num(l.pages)}, товаров ${num(l.items)}`}` : 'ещё не было'}</dd>
           ${st.scans ? html`<dt>Снимки с логотипом</dt><dd>${st.photos_hidden ? html`скрыто ${num(st.photos_hidden)} (товаров ${num(st.products_hidden)}); ищется ${st.scans}, проверка идёт в фоне по одному товару в минуту.${st.no_photo ? html` Без единого чистого снимка осталось ${num(st.no_photo)}: на сайте такие товары не показываются.` : ''}` : html`ищется ${st.scans}; проверка идёт в фоне по одному товару в минуту, пока ничего не найдено.`}</dd>` : ''}
           ${l && l.error ? html`<dt>Ошибка обхода</dt><dd class="warn">${l.error}</dd>` : ''}
           <dt>Источник</dt><dd><a href="${st.baseUrl}" target="_blank" rel="noopener">${st.baseUrl}</a></dd>
         </dl>
         ${st.enabled ? html`<form method="post" action="/admin/electronics/sync">${req.adminCsrf}<input type="hidden" name="source" value="${st.source}"><button class="btn" type="submit" ${st.running ? 'disabled' : ''}>Обновить каталог сейчас</button>
-          <span class="muted">Сайт поставщика опрашивается с паузами, поэтому полная загрузка занимает от нескольких минут до нескольких часов.</span></form>` : html`<p class="muted">Включение: на сервере в <code>.env</code> уберите <code>${st.flag}=off</code> (или задайте <code>${st.flag}=on</code>) и пересоздайте контейнер.</p>`}
+          <span class="muted">Сайт поставщика опрашивается с паузами, поэтому полная загрузка занимает от нескольких минут до нескольких часов.</span></form>` : st.byFeed && !st.feedSet ? '' : html`<p class="muted">Включение: на сервере в <code>.env</code> уберите <code>${st.flag}=off</code> (или задайте <code>${st.flag}=on</code>) и пересоздайте контейнер.</p>`}
       </section>`;
       };
       const body = html`

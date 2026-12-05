@@ -135,8 +135,11 @@ const SERGEEV = {
   conf: (cfg) => cfg.partner, parseProduct, detailEveryMs: DETAIL_EVERY_MS, metaKey: 'ext_listing',
 };
 
+// Адрес страницы без номера варианта («products/x#v123» -> «products/x»)
+const pageOf = (path) => String(path).split('#')[0];
+
 const titleFromPath = (path) => {
-  const t = String(path).replace(/\/+$/, '').split('/').pop().replace(/[-_]+/g, ' ').trim();
+  const t = pageOf(path).replace(/\/+$/, '').split('/').pop().replace(/[-_]+/g, ' ').trim();
   return (t.charAt(0).toUpperCase() + t.slice(1)) || 'Товар';
 };
 
@@ -148,10 +151,17 @@ function createPartner({ db, cfg, fetchImpl = fetch, sleep = sleepReal, log = co
   const parseCard = profile.parseProduct;
   const detailEvery = profile.detailEveryMs || DETAIL_EVERY_MS;
   const tag = source === 'sergeev' ? '[partner]' : `[${source}]`;
+  // Откуда можно брать фото: сайт источника и его отдельные серверы картинок (у biggeek.ru фото на images.biggeek.ru)
+  const imageOrigins = new Set([new URL(base).origin, ...(profile.imageHosts || []).map((h) => { try { return new URL(h).origin; } catch { return ''; } }).filter(Boolean)]);
+  // ... и поддомены самого магазина (cdn.store77.net). Другие адреса не качаем: фото берутся только у магазина.
+  const shopHost = new URL(base).hostname.replace(/^www\./, '');
+  const imageOk = (u) => { try { const x = new URL(u); return imageOrigins.has(x.origin) || (x.protocol === 'https:' && x.hostname.endsWith(`.${shopHost}`)); } catch { return false; } };
+  // Перепроверка карточек: не реже раза в сутки (detailEveryMs профиля). За один проход (раз в минуту) берём столько страниц, сколько успеем за ~55 секунд.
+  const detailBatch = () => Math.max(12, Math.min(40, Math.floor(55_000 / Math.max(gapMs(), 1))));
   // Заголовки HTTP - только латиница: кириллица в User-Agent роняет запрос
   const ua = `SolehouseCatalogSync/1.0 (partner catalog sync for an online store${cfg.publicUrl ? '; ' + cfg.publicUrl : ''})`.replace(/[^\x20-\x7e]/g, '?');
   const state = { running: '', timer: null, first: null, missingSizes: new Set(), touched: new Map(), robots: null, robotsAt: 0, last: 0, slow: 0, verifyCache: new Map(), imgSem: 0 };
-  const enabled = () => Boolean(c.enabled);
+  const enabled = () => Boolean(c.enabled) && (!profile.feed || Boolean(c.feedUrl));   // источник по прайс-файлу без ссылки на файл не работает
   const gapMs = () => Math.max(Number(c.delayMs ?? 3000), state.robots ? state.robots.delay * 1000 : 0) + state.slow;
 
   async function throttle() {
@@ -193,8 +203,9 @@ function createPartner({ db, cfg, fetchImpl = fetch, sleep = sleepReal, log = co
 
   async function page(path, opts) {
     await ensureRobots();
-    if (!state.robots.allows('/' + path.replace(/^\/+/, ''))) throw new PartnerError(`robots.txt партнёра не разрешает ${path}`);
-    return (await http('/' + path.replace(/^\/+/, ''), opts)).text();
+    const p = '/' + pageOf(path).replace(/^\/+/, '');
+    if (!state.robots.allows(p)) throw new PartnerError(`robots.txt партнёра не разрешает ${path}`);
+    return (await http(p, opts)).text();
   }
 
   const meta = async (key) => { const { rows } = await db.query('SELECT value FROM webshop.meta WHERE key = $1', [key]); try { return rows[0] ? JSON.parse(rows[0].value) : null; } catch { return null; } };
@@ -229,8 +240,49 @@ function createPartner({ db, cfg, fetchImpl = fetch, sleep = sleepReal, log = co
          ON CONFLICT (source, path) DO UPDATE SET seen_at = NOW(),
            section = CASE WHEN webshop.ext_products.detail_at IS NULL THEN EXCLUDED.section ELSE webshop.ext_products.section END`,
         [source, part.map((x) => x.path), part.map((x) => x.section || ''), part.map((x) => titleFromPath(x.path))]);
+      // Варианты товара (цвета, SIM на одной странице: «адрес#v123») живут, пока на сайте есть сама страница
+      await db.query(`UPDATE webshop.ext_products SET seen_at = NOW() WHERE source = $1 AND path LIKE '%#%' AND split_part(path, '#', 1) = ANY($2::text[])`, [source, part.map((x) => x.path)]);
     }
     result.pages = files; result.items = allowed.length; result.sections = 1;
+  }
+
+  // Источник с прайс-файлом (YML, profile.feed): файл по прямой ссылке от магазина (c.feedUrl). Ссылку дал сам магазин, поэтому robots.txt
+  // к ней не применяется; паузы и повторы - те же. Разобранный файл держим 15 минут: им же перепроверяется цена перед заказом.
+  async function loadFeed({ maxAgeMs = 0, retries = 3, timeoutMs = 120_000 } = {}) {
+    if (maxAgeMs && state.feed && Date.now() - state.feed.at < maxAgeMs) return state.feed.items;
+    if (!c.feedUrl) throw new PartnerError('не задана ссылка на прайс-файл');
+    for (let attempt = 0; ; attempt++) {
+      await throttle();
+      try {
+        const res = await fetchImpl(c.feedUrl, { headers: { 'user-agent': ua, accept: 'application/xml,text/xml,*/*' }, redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) });
+        if (!res.ok) throw new PartnerError(`прайс-файл: HTTP ${res.status}`, { transient: res.status === 429 || res.status >= 500, status: res.status });
+        const items = profile.feed(await res.text(), base);
+        if (!items.length) throw new PartnerError('в прайс-файле нет ни одного товара');
+        state.feed = { at: Date.now(), items, byPath: new Map(items.map((x) => [x.path, x])) };
+        return items;
+      } catch (e) {
+        const transient = e instanceof PartnerError ? e.transient : true;
+        if (!transient || attempt >= retries) throw e instanceof PartnerError ? e : new PartnerError(`прайс-файл недоступен: ${e.cause && e.cause.code ? e.cause.code : e.message}`, { transient: true });
+        await sleep(15_000 * (attempt + 1));
+      }
+    }
+  }
+
+  async function crawlFeed(result) {
+    const items = await loadFeed();
+    for (let i = 0; i < items.length; i += 500) {
+      const part = items.slice(i, i + 500);
+      await db.query(
+        `INSERT INTO webshop.ext_products (source, path, section, title, price, old_price, in_stock, images, brand, sku, description, seen_at, detail_at)
+         SELECT $1, x.path, x.section, x.title, x.price, NULLIF(x.old, 0), x.stock, x.images::jsonb, x.brand, x.sku, x.descr, NOW(), NOW()
+           FROM unnest($2::text[], $3::text[], $4::text[], $5::numeric[], $6::numeric[], $7::boolean[], $8::text[], $9::text[], $10::text[], $11::text[])
+                AS x(path, section, title, price, old, stock, images, brand, sku, descr)
+         ON CONFLICT (source, path) DO UPDATE SET section = EXCLUDED.section, title = EXCLUDED.title, price = EXCLUDED.price, old_price = EXCLUDED.old_price,
+           in_stock = EXCLUDED.in_stock, images = EXCLUDED.images, brand = EXCLUDED.brand, sku = EXCLUDED.sku, description = EXCLUDED.description, seen_at = NOW(), detail_at = NOW()`,
+        [source, part.map((x) => x.path), part.map((x) => x.section || ''), part.map((x) => x.title), part.map((x) => x.price || 0), part.map((x) => x.oldPrice || 0),
+          part.map((x) => Boolean(x.inStock)), part.map((x) => JSON.stringify(x.images || [])), part.map((x) => x.brand || ''), part.map((x) => x.sku || ''), part.map((x) => x.description || '')]);
+    }
+    result.pages = 1; result.items = items.length; result.sections = 1;
   }
 
   // Разбор категорий: страница за страницей. Что не встретилось за весь удачный обход, считаем снятым с продажи.
@@ -240,7 +292,8 @@ function createPartner({ db, cfg, fetchImpl = fetch, sleep = sleepReal, log = co
     const started = new Date();
     const result = { at: started.toISOString(), pages: 0, items: 0, sections: 0, error: '' };
     try {
-      if (profile.discover) await crawlSitemap(result);
+      if (profile.feed) await crawlFeed(result);
+      else if (profile.discover) await crawlSitemap(result);
       else {
         const sections = (c.sections && c.sections.length ? c.sections : SECTIONS);
         for (const section of sections) {
@@ -280,22 +333,60 @@ function createPartner({ db, cfg, fetchImpl = fetch, sleep = sleepReal, log = co
       [row.id, d.description || '', JSON.stringify(d.images || []), d.brand || '', d.sku || '', d.price, d.inStock, d.title || '', d.section || '', 'oldPrice' in d, d.oldPrice || 0]);
   }
 
-  // Карточки товаров порциями: описание, большие фото, точная цена
-  async function syncDetails({ limit = 12 } = {}) {
-    if (state.running) return { skipped: true };
+  // Карточка разобрана: записываем товар. Если на странице несколько вариантов (цвета, SIM; d.variants), каждый вариант - отдельный товар
+  // с адресом «страница#v<номер варианта>», а строка самой страницы остаётся служебной (без цены, на сайте не видна).
+  // Пропавшие со страницы варианты - «нет в наличии». Возвращает строки вариантов (для перепроверки цены одного из них).
+  const dropVariants = (basePath, keep) => db.query(
+    `UPDATE webshop.ext_products SET in_stock = FALSE, detail_at = NOW() WHERE source = $1 AND path LIKE '%#%' AND split_part(path, '#', 1) = $2 AND NOT (path = ANY($3::text[]))`,
+    [source, pageOf(basePath), keep]);
+  async function applyCard(basePath, d) {
+    const own = await db.query('SELECT id FROM webshop.ext_products WHERE source = $1 AND path = $2', [source, basePath]);
+    if (!(d.variants && d.variants.length > 1)) {
+      if (own.rows[0]) await saveDetail(own.rows[0], d);
+      await dropVariants(basePath, []);   // вариантов на странице больше нет: прежние варианты сняты с продажи
+      return null;
+    }
+    if (own.rows[0]) {
+      await db.query(`UPDATE webshop.ext_products SET price = 0, old_price = NULL, in_stock = FALSE, detail_at = NOW(), title = $2, section = CASE WHEN $3 <> '' THEN $3 ELSE section END,
+                             description = $4, brand = CASE WHEN brand = '' THEN $5 ELSE brand END, sku = $6 WHERE id = $1`,
+      [own.rows[0].id, d.title || titleFromPath(basePath), d.section || '', d.description || '', d.brand || '', d.sku || '']);
+    }
+    const paths = [];
+    for (const v of d.variants) {
+      const path = `${pageOf(basePath)}#v${v.key}`;
+      paths.push(path);
+      const { rows } = await db.query(
+        `INSERT INTO webshop.ext_products (source, path, section, title, price, in_stock, images, seen_at)
+         VALUES ($1, $2, $3, $4, 0, FALSE, '[]'::jsonb, NOW())
+         ON CONFLICT (source, path) DO UPDATE SET seen_at = NOW() RETURNING id`, [source, path, d.section || '', v.title || d.title || '']);
+      await saveDetail(rows[0], { ...d, ...v, variants: undefined, images: v.images && v.images.length ? v.images : d.images });
+    }
+    await dropVariants(basePath, paths);
+    return d.variants.map((v, i) => ({ path: paths[i], v }));
+  }
+
+  // Карточки товаров порциями: описание, большие фото, точная цена. Варианты одной страницы (адрес#v...) загружаются вместе с ней, страница читается один раз.
+  async function syncDetails({ limit = detailBatch() } = {}) {
+    if (state.running || profile.feed) return { skipped: true };   // у прайс-файла всё приходит сразу, карточки не нужны
     state.running = 'details';
     let done = 0;
     try {
       const { rows } = await db.query(
         `SELECT id, path FROM webshop.ext_products WHERE source = $1 AND seen_at > NOW() - INTERVAL '3 days'
             AND (detail_at IS NULL OR detail_at < NOW() - make_interval(secs => $2))
-          ORDER BY (detail_at IS NULL) DESC, in_stock DESC, id LIMIT $3`, [source, detailEvery / 1000, limit]);
-      for (const row of rows) {
+          ORDER BY (detail_at IS NULL) DESC, detail_at, in_stock DESC, id LIMIT $3`, [source, detailEvery / 1000, limit * 3]);
+      // Самые давно проверенные - первыми (иначе при большом каталоге часть товаров ждала бы дольше суток)
+      const seen = new Set();
+      const todo = rows.filter((r) => { const p = pageOf(r.path); if (seen.has(p)) return false; seen.add(p); return true; }).slice(0, limit);
+      for (const row of todo) {
+        const basePath = pageOf(row.path);
         try {
-          const d = parseCard(await page(row.path), base);
-          if (d) { await saveDetail(row, d); done++; } else await db.query('UPDATE webshop.ext_products SET detail_at = NOW() WHERE id = $1', [row.id]); // не товар (раздел, служебная страница): повторно спросим не скоро
+          const d = parseCard(await page(basePath), base);
+          if (d) { await applyCard(basePath, d); done++; }
+          // не товар (раздел, служебная страница): повторно спросим не скоро
+          else await db.query(`UPDATE webshop.ext_products SET detail_at = NOW() WHERE source = $1 AND split_part(path, '#', 1) = $2`, [source, basePath]);
         } catch (e) {
-          if (e instanceof PartnerError && e.status === 404) await db.query('UPDATE webshop.ext_products SET in_stock = FALSE, detail_at = NOW() WHERE id = $1', [row.id]);
+          if (e instanceof PartnerError && e.status === 404) await db.query(`UPDATE webshop.ext_products SET in_stock = FALSE, detail_at = NOW() WHERE source = $1 AND split_part(path, '#', 1) = $2`, [source, basePath]);
           else if (e instanceof PartnerError && e.transient) throw e; // сайт недоступен: остановимся, продолжим на следующем проходе
           else log.warn(`${tag} ${row.path}: ${e.message}`);
         }
@@ -317,10 +408,10 @@ function createPartner({ db, cfg, fetchImpl = fetch, sleep = sleepReal, log = co
     if (state.touched.size > 2000) state.touched.delete(state.touched.keys().next().value);
     const { rows } = await db.query('SELECT id, path, detail_at FROM webshop.ext_products WHERE id = $1 AND source = $2', [id, source]);
     const row = rows[0];
-    if (!row || (row.detail_at && Date.now() - new Date(row.detail_at).getTime() < detailEvery)) return;
+    if (profile.feed || !row || (row.detail_at && Date.now() - new Date(row.detail_at).getTime() < detailEvery)) return;
     try {
       const d = parseCard(await page(row.path), base);
-      if (d) await saveDetail(row, d);
+      if (d) await applyCard(pageOf(row.path), d);
     } catch (e) { log.warn(`${tag} ${row.path}: ${e.message}`); }
   }
 
@@ -328,12 +419,24 @@ function createPartner({ db, cfg, fetchImpl = fetch, sleep = sleepReal, log = co
   async function verify(path) {
     const hit = state.verifyCache.get(path);
     if (hit && Date.now() - hit.at < 60_000) return hit.v;
+    if (profile.feed) {
+      try {
+        await loadFeed({ maxAgeMs: 15 * 60_000, retries: 0, timeoutMs: 20_000 });
+        const d = state.feed.byPath.get(path);
+        const v = d ? { price: d.price > 0 ? d.price : 0, inStock: d.price > 0 && d.inStock } : { price: 0, inStock: false };
+        await db.query('UPDATE webshop.ext_products SET price = CASE WHEN $3 > 0 THEN $3 ELSE price END, in_stock = $4 WHERE source = $1 AND path = $2', [source, path, v.price, v.inStock]);
+        return v;
+      } catch (e) { log.warn(`${tag} проверка ${path}: ${e.message}`); return null; }
+    }
     try {
-      const d = parseCard(await page(path, { retries: 0, timeoutMs: 8000 }), base);
-      if (!d) return null;
+      const card = parseCard(await page(path, { retries: 0, timeoutMs: 8000 }), base);
+      if (!card) return null;
+      const variants = await applyCard(pageOf(path), card);
+      // Вариант страницы (адрес#v123): цена и наличие именно этого варианта; варианта больше нет - товара нет
+      const d = variants ? (variants.find((x) => x.path === path) || { v: { price: 0, inStock: false } }).v : card;
+      // страница разделилась на варианты или варианты пропали: прежний товар в таком виде больше не продаётся
+      if (Boolean(variants) !== path.includes('#')) return { price: 0, inStock: false };
       if (!(d.price > 0) && d.inStock) return null;   // цены нет, а товар «в наличии»: разметка непонятна, ответить нечем
-      const { rows } = await db.query('SELECT id FROM webshop.ext_products WHERE source = $1 AND path = $2', [source, path]);
-      if (rows[0]) await saveDetail(rows[0], d);
       const v = { price: d.price > 0 ? d.price : 0, inStock: d.price > 0 && d.inStock };
       state.verifyCache.set(path, { at: Date.now(), v });
       if (state.verifyCache.size > 300) state.verifyCache.delete(state.verifyCache.keys().next().value);
@@ -349,7 +452,7 @@ function createPartner({ db, cfg, fetchImpl = fetch, sleep = sleepReal, log = co
   async function imageUrl(id, idx) {
     const { rows } = await db.query('SELECT images FROM webshop.ext_products WHERE id = $1 AND source = $2', [id, source]);
     const url = rows[0] && Array.isArray(rows[0].images) ? rows[0].images[idx] : '';
-    try { return url && new URL(url).origin === new URL(base).origin ? String(url) : ''; } catch { return ''; }
+    return url && imageOk(url) ? String(url) : '';
   }
 
   // Фото: только с сайта партнёра (другие адреса не качаем), через простую очередь на 3 одновременных загрузки
@@ -359,7 +462,7 @@ function createPartner({ db, cfg, fetchImpl = fetch, sleep = sleepReal, log = co
     if (!url) return null;
     let u;
     try { u = new URL(url); } catch { return null; }
-    if (u.origin !== new URL(base).origin) return null;
+    if (!imageOk(u.href)) return null;
     while (state.imgSem >= 3) await sleepReal(40);
     state.imgSem++;
     // В выдаче категории у товара только миниатюра 260 px: пробуем крупные размеры (их сайт создаёт при просмотре карточки),
@@ -402,7 +505,7 @@ function createPartner({ db, cfg, fetchImpl = fetch, sleep = sleepReal, log = co
   async function scanDownload(url) {
     let u;
     try { u = new URL(url); } catch { return { ok: true, buf: null }; }
-    if (u.origin !== new URL(base).origin) return { ok: true, buf: null };          // чужие адреса не качаем и не проверяем
+    if (!imageOk(u.href)) return { ok: true, buf: null };          // чужие адреса не качаем и не проверяем
     await throttle();
     try {
       const res = await fetchImpl(u, { headers: { 'user-agent': ua, accept: 'image/*' }, redirect: 'follow', signal: AbortSignal.timeout(20_000) });
@@ -453,12 +556,13 @@ function createPartner({ db, cfg, fetchImpl = fetch, sleep = sleepReal, log = co
   async function status() {
     const [l, cnt] = await Promise.all([meta(profile.metaKey), db.query(
       `SELECT COUNT(*) FILTER (WHERE price > 0)::int AS total, COUNT(*) FILTER (WHERE in_stock AND price > 0)::int AS in_stock, COUNT(*) FILTER (WHERE detail_at IS NOT NULL AND price > 0)::int AS with_details,
+              COUNT(*) FILTER (WHERE price > 0 AND detail_at > NOW() - INTERVAL '24 hours')::int AS fresh_day,
               COUNT(*)::int AS found,
               COALESCE(SUM(cardinality(hidden_images)), 0)::int AS photos_hidden,
               COUNT(*) FILTER (WHERE cardinality(hidden_images) > 0)::int AS products_hidden,
               COUNT(*) FILTER (WHERE price > 0 AND cardinality(hidden_images) > 0 AND cardinality(hidden_images) >= jsonb_array_length(images))::int AS no_photo
          FROM webshop.ext_products WHERE source = $1 AND seen_at > NOW() - INTERVAL '3 days'`, [source])]);
-    return { enabled: enabled(), running: state.running, listing: l, ...cnt.rows[0], baseUrl: base, source, name: profile.name, flag: profile.flag, bySitemap: Boolean(profile.discover), scans: profile.scan ? profile.scan.label : '' };
+    return { enabled: enabled(), running: state.running, listing: l, ...cnt.rows[0], baseUrl: base, source, name: profile.name, flag: profile.flag, bySitemap: Boolean(profile.discover), byFeed: Boolean(profile.feed), feedSet: Boolean(c.feedUrl), detailHours: Math.round(detailEvery / 3600_000), perMinute: detailBatch(), scans: profile.scan ? profile.scan.label : '' };
   }
 
   async function tick() {
@@ -466,7 +570,7 @@ function createPartner({ db, cfg, fetchImpl = fetch, sleep = sleepReal, log = co
     try {
       const l = await meta(profile.metaKey);
       const stale = !l || !l.finishedAt || Date.now() - new Date(l.finishedAt).getTime() > LISTING_EVERY_MS || (l.error && Date.now() - new Date(l.finishedAt).getTime() > 600_000);
-      if (stale) await syncListings(); else { await syncDetails({ limit: 12 }); await syncImageScan({ limit: 1 }); }
+      if (stale) await syncListings(); else { await syncDetails(); await syncImageScan({ limit: 1 }); }
     } catch (e) { log.warn(`${tag} ${e.message}`); }
   }
 
@@ -484,4 +588,4 @@ function createPartner({ db, cfg, fetchImpl = fetch, sleep = sleepReal, log = co
   };
 }
 
-module.exports = { createPartner, parseRobots, parseListing, parseProduct, parsePrice, bestImages, PartnerError, SECTIONS, SERGEEV, titleFromPath };
+module.exports = { createPartner, pageOf, parseRobots, parseListing, parseProduct, parsePrice, bestImages, PartnerError, SECTIONS, SERGEEV, titleFromPath };

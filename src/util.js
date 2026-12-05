@@ -69,4 +69,19 @@ function dateFmt(tz) {
   };
 }
 
-module.exports = { rub, num, plural, normalizePhone, formatPhone, isEmail, str, clampInt, slugify, dateFmt, NBSP };
+// Запоминает результаты чистой функции от строки (разбор названия товара): каталог пересобирается раз в 30 секунд, а названия почти не меняются.
+// Результат общий для всех вызовов - его нельзя менять. Память ограничена: при переполнении запомненное сбрасывается.
+function memo(fn, max = 60_000) {
+  const cache = new Map();
+  return (key) => {
+    let v = cache.get(key);
+    if (v === undefined) {
+      if (cache.size >= max) cache.clear();
+      v = fn(key);
+      cache.set(key, v);
+    }
+    return v;
+  };
+}
+
+module.exports = { rub, num, plural, normalizePhone, formatPhone, isEmail, str, clampInt, slugify, dateFmt, memo, NBSP };

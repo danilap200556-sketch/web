@@ -4,7 +4,7 @@
 //
 // Сквозные номера: у товара склада product_id - обычный номер (меньше EXT_BASE), у товара партнёра номер = EXT_BASE + id строки.
 // Фото партнёра - отрицательные номера -(id * 10 + номер фото): так их отличают все места, где есть номер фото.
-const { slugify } = require('./util');
+const { slugify, memo } = require('./util');
 
 const EXT_BASE = 1_000_000_000;
 const EXT_STOCK = 5; // сколько штук можно положить в корзину: у партнёра известно только «есть» или «нет»
@@ -47,7 +47,7 @@ function detectBrand(title, section = '') {
 // Порядок проверки важен: игры и геймпады раньше приставок («Геймпад Xbox» - геймпад), смартфоны по линейкам без слова «смартфон»
 const TYPES = [
   ['VR-очки', /(\bvr\b|vr-|виртуальн|quest\b|vision pro|oculus)/i],
-  ['Игры', /(\((?:ps[45]|nintendo switch[^)]*|xbox[^)]*)[,)]|^(?:диск|картридж)\s+(?:ps|ns|nintendo|xbox)|субтитр|русская версия|английская версия|аккаунт ea|ps plus|game pass)/i],
+  ['Игры', /(\((?:ps[45]|nintendo switch[^)]*|xbox[^)]*)[,)]|^(?:диск|картридж)\s+(?:ps|ns|nintendo|xbox)|^(?:видео)?игр[аы]\s+(?!(?:приставк|консол))|субтитр|русская версия|английская версия|на русском языке|аккаунт ea|ps plus|game pass)/i],
   ['Геймпады и рули', /(^(?:геймпад|джойстик|руль)|dualsense|(?<![a-z])controller(?![a-z])|logitech g\s?\d{2,3}|driving force)/i],
   ['Смартфоны', /(смартфон|телефон|iphone|galaxy\s*(?:[asm]\d|z\s*f)|pixel\s*\d|oneplus\s*\d|xiaomi\s*\d|redmi(?!\s*(?:pad|buds|watch|band))|(?<![a-z])poco(?![a-z])|honor\s*\d|nothing phone)/i], ['Планшеты', /(планшет|ipad|tab\b|(?:redmi|xiaomi|honor|huawei)\s*pad)/i], ['Компьютеры и ноутбуки', /(ноутбук|macbook|компьютер|моноблок|imac|mac mini|mac studio)/i],
   ['Часы и браслеты', /(часы|браслет|watch|band\b|fitbit|whoop|(?<![a-z])oura(?![a-z])|smart ring|умное кольцо)/i], ['Наушники', /(наушник|airpods|гарнитур|buds|pulse explore)/i], ['Колонки и звук', /(колонк|акустик|саундбар|homepod|микрофон)/i],
@@ -78,7 +78,8 @@ const typeOfRow = (title, section = '') => {
   const name = String(title).trim();
   if (ACCESSORY_NOUN.test(name)) return 'Аксессуары';
   if (DEVICE_NOUN.test(name)) { const d = typeOfTitle(name); if (d !== 'Другая электроника') return d; }
-  if (/аксессуар|aksessuar/i.test(last)) return 'Аксессуары';
+  // Игра по названию («Astro Bot (PS5)») - игра, даже если магазин держит диски в разделе «Аксессуары и услуги»
+  if (/аксессуар|aksessuar/i.test(last)) return typeOfTitle(name) === 'Игры' ? 'Игры' : 'Аксессуары';
   const t = typeOfTitle(title);
   if (t !== 'Другая электроника') return t;
   for (const part of String(section).split('>').reverse()) {
@@ -88,6 +89,10 @@ const typeOfRow = (title, section = '') => {
   }
   return t;
 };
+
+// То же с запоминанием по «название\nраздел»: каталог пересобирается часто, а разбор названий - самая долгая часть сборки
+const typeOfRowMemo = memo((k) => { const i = k.indexOf('\n'); return typeOfRow(k.slice(0, i), k.slice(i + 1)); });
+const brandOfRow = memo((k) => { const i = k.indexOf('\n'); const t = k.slice(0, i); const sec = k.slice(i + 1); return detectBrand(t, sec) || detectBrand(sec); });
 
 // Наценка в процентах, округление вверх до 10 ₽. Считаем в «сотых рубля» с округлением, чтобы 100 000 ₽ + 10% не давали 110 010 из-за дробной ошибки.
 const markup = (price, pct) => {
@@ -125,14 +130,14 @@ function buildExtModels(rows, { markupPct = 0, baseUrl = '', showOldPrice = fals
     // Снимки, на которых нашли логотип чужого магазина (hidden_images), не показываем; номер снимка в адресе остаётся прежним
     const hiddenIdx = new Set(Array.isArray(r.hidden_images) ? r.hidden_images : []);
     const photos = Array.from({ length: count }, (_, i) => i).filter((i) => !hiddenIdx.has(i)).map((i) => extPhoto(r.id, i));
-    const brand = r.brand || detectBrand(r.title, r.section) || detectBrand(r.section);
+    const brand = r.brand || brandOfRow(`${r.title}\n${r.section || ''}`);
     const model = brand && String(r.title).toLowerCase().includes(brand.toLowerCase()) ? String(r.title).replace(new RegExp(brand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), '').replace(/\s+/g, ' ').trim() : String(r.title);
     const inStock = Boolean(r.in_stock);
     const slug = `e${r.id}-${slugify(r.path.split('/').pop())}`.slice(0, 90);
     out.push({
       key: `ext:${r.path}`,
       slug,
-      type: typeOfRow(r.title, r.section),
+      type: typeOfRowMemo(`${r.title}\n${r.section || ''}`),
       brand,
       model: model || r.title,
       colorway: '',

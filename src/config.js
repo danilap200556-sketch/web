@@ -83,6 +83,31 @@ function load(env = process.env) {
       baseUrl: (env.BAZA_URL || 'https://bazaplay.ru').replace(/\/+$/, ''),
       delayMs: intEnv(env.BAZA_DELAY_MS, 3000),
     },
+    // Ещё источники электроники (как BAZA): включены по умолчанию на боевом сервере. *_SYNC=off выключает, *_URL - адрес сайта,
+    // *_DELAY_MS - пауза между запросами к их сайту. Карточки перечитываются не реже раза в сутки, перед заказом цена перепроверяется.
+    // biggeek.ru (BigGeek): адреса товаров - из sitemap.xml, цены, варианты (цвет, SIM) и фото - из карточек.
+    biggeek: {
+      enabled: env.BIGGEEK_SYNC ? env.BIGGEEK_SYNC !== 'off' : prod,
+      autostart: env.BIGGEEK_AUTOSTART !== 'off',
+      baseUrl: (env.BIGGEEK_URL || 'https://biggeek.ru').replace(/\/+$/, ''),
+      delayMs: intEnv(env.BIGGEEK_DELAY_MS, 3000),
+    },
+    // hozyaingorbushki.ru («Хозяин Горбушки»): адреса - из sitemap.xml, цены, наличие и фото - из карточек.
+    hozyain: {
+      enabled: env.HOZYAIN_SYNC ? env.HOZYAIN_SYNC !== 'off' : prod,
+      autostart: env.HOZYAIN_AUTOSTART !== 'off',
+      baseUrl: (env.HOZYAIN_URL || 'https://hozyaingorbushki.ru').replace(/\/+$/, ''),
+      delayMs: intEnv(env.HOZYAIN_DELAY_MS, 3000),
+    },
+    // store77.net: сайт закрыт проверкой «вы не робот», поэтому только по прайс-файлу (YML), ссылку на который даёт сам магазин:
+    // STORE77_FEED_URL=https://... Без ссылки источник выключен. Файл перечитывается раз в 6 часов.
+    store77: {
+      enabled: env.STORE77_SYNC ? env.STORE77_SYNC !== 'off' : prod,
+      autostart: env.STORE77_AUTOSTART !== 'off',
+      baseUrl: (env.STORE77_URL || 'https://store77.net').replace(/\/+$/, ''),
+      feedUrl: (env.STORE77_FEED_URL || '').trim(),
+      delayMs: intEnv(env.STORE77_DELAY_MS, 3000),
+    },
     // Эквайринг ТБанк (карта онлайн): ключи терминала из личного кабинета. Деньги приходят на расчётный счёт по договору эквайринга.
     // TBANK_TAXATION (например usn_income) включает чек в запросе платежа, если у терминала подключена облачная касса.
     acquiring: {

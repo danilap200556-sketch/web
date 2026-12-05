@@ -46,7 +46,7 @@ function parseTable(text) {
 }
 const norm = (x) => String(x || '').toLowerCase().replace(/[^a-zа-яё0-9]/g, '');
 
-module.exports = function mount({ db, auth, render, fmt, router, settings, partner, catalog }) {
+module.exports = function mount({ db, auth, render, fmt, router, settings, partner, catalog, pricewatch }) {
   const globalPct = async () => Number(((await settings.get()).electronics || {}).markupPct) || 0;
 
   // ---------- Таблица цен ----------
@@ -249,6 +249,7 @@ module.exports = function mount({ db, auth, render, fmt, router, settings, partn
       const sts = await Promise.all(partner.list.map((p) => p.status()));
       const s = await settings.get();
       await catalog.ensure();
+      const ws = pricewatch ? await pricewatch.stats().catch(() => null) : null;   // подписки покупателей на снижение цены и поступление
       const chip = (cls, text) => html`<span class="chip ${cls}">${text}</span>`;
       const card = (st) => {
         const l = st.listing;
@@ -280,11 +281,17 @@ module.exports = function mount({ db, auth, render, fmt, router, settings, partn
         <p class="muted">Цена на сайте берётся у поставщика. Если вам нужна наценка, задайте её в процентах: она добавляется к цене поставщика и округляется вверх до 10 ₽. Скидка (зачёркнутая цена) тоже пересчитывается. Наценка одна на все источники; для отдельного товара её можно задать в таблице цен.</p>
         <form method="post" action="/admin/electronics/markup" class="mform__grid">${req.adminCsrf}
           <label class="field">Наценка к цене поставщика, %<input name="markupPct" inputmode="decimal" value="${(s.electronics || {}).markupPct || 0}" maxlength="5"></label>
+          <label class="field">Гарантия на электронику <small class="muted">(под ценой: «Гарантия …»; пусто - не показывать)</small><input name="warranty" value="${(s.electronics || {}).warranty || ''}" maxlength="40" placeholder="1 год"></label>
+          <label class="field">Возврат, дней <small class="muted">(под ценой: «Возврат N дней»)</small><input name="returnDays" inputmode="numeric" value="${(s.electronics || {}).returnDays || 7}" maxlength="3"></label>
           <label class="check field--wide"><input type="checkbox" name="showOldPrice" ${(s.electronics || {}).showOldPrice ? 'checked' : ''}><span>Показывать зачёркнутую цену поставщика как скидку <small class="muted">(у поставщиков зачёркнутая цена стоит почти у каждого товара; включайте, только если уверены, что это настоящая скидка)</small></span></label>
           <div class="mform__foot"><button class="btn btn--primary" type="submit">Сохранить</button></div>
         </form>
       </section>
-      ${mergeCard(req, s.electronics || {})}`;
+      ${mergeCard(req, s.electronics || {})}
+      ${ws ? html`<section class="card card--pad"><h2>Подписки покупателей</h2>
+        <p class="muted">В карточке товара покупатель может попросить сообщить, когда товар подешевеет или снова появится в наличии. Уведомление приходит один раз: в Telegram (если покупатель вошёл через Telegram) или письмом (нужна настроенная почта SMTP).</p>
+        <dl class="facts"><dt>Ждут снижения цены</dt><dd>${num(ws.price)}</dd><dt>Ждут поступления</dt><dd>${num(ws.stock)}</dd><dt>Отправлено за неделю</dt><dd>${num(ws.sent_week)}</dd>
+        ${ws.failed ? html`<dt>Не удалось отправить</dt><dd class="warn">${num(ws.failed)} (5 попыток; проверьте настройки почты)</dd>` : ''}</dl></section>` : ''}`;
       await render(req, res, 'electronics', { title: 'Электроника', body });
     } catch (e) { next(e); }
   });
@@ -303,7 +310,7 @@ module.exports = function mount({ db, auth, render, fmt, router, settings, partn
     try {
       const v = parseFloat(String(req.body.markupPct || '0').replace(',', '.'));
       if (!Number.isFinite(v) || v < 0 || v > 100) res.flash('err', 'Наценка: число от 0 до 100');
-      else { await settings.set({ electronics: { ...((await settings.get()).electronics || {}), markupPct: Math.round(v * 100) / 100, showOldPrice: req.body.showOldPrice === 'on' } }); catalog.invalidate(); res.flash('ok', 'Наценка сохранена'); }
+      else { await settings.set({ electronics: { ...((await settings.get()).electronics || {}), markupPct: Math.round(v * 100) / 100, showOldPrice: req.body.showOldPrice === 'on', warranty: String(req.body.warranty || '').trim().slice(0, 40), returnDays: Math.min(Math.max(parseInt(req.body.returnDays, 10) || 7, 1), 365) } }); catalog.invalidate(); res.flash('ok', 'Наценка сохранена'); }
       res.redirect('/admin/electronics');
     } catch (e) { next(e); }
   });

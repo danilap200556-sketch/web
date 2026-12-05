@@ -190,6 +190,36 @@ module.exports = function mount(app, { cfg, db, settings, catalog, carts, tracke
     } catch (e) { next(e); }
   });
 
+  // Комплект: устройство и аксессуары к нему одной кнопкой (карточка смартфона). Чего нет в наличии - пропускается.
+  app.post('/cart/add-set', async (req, res, next) => {
+    try {
+      await catalog.ensure();
+      const json = wantsJson(req);
+      const pids = [...new Set([].concat(req.body.pid || []).slice(0, 6).map((x) => parseInt(x, 10)).filter(Number.isInteger))];
+      const hits = pids.map((p) => [p, catalog.byProduct.get(p)]).filter(([, h]) => h && !h.model.hidden && h.size.qty > 0);
+      if (!hits.length) {
+        if (json) return res.status(409).json({ ok: false, error: 'Этих товаров уже нет в наличии' });
+        return res.redirect('/cart');
+      }
+      let t = token(req);
+      if (!t) { t = sec.randomId(18); res.cookie(cartName, t, cookieOpts(60 * 86400_000)); }
+      let items = await carts.read(t);
+      let added = 0;
+      for (const [pid, hit] of hits) {
+        const cur = items.find((i) => i.pid === pid);
+        if (cur && cur.qty >= hit.size.qty) continue;
+        items = cartLib.add(items, pid, 1);
+        added++;
+        tracker.record(req, res, 'cart_add', { path: `/p/${hit.model.slug}`, model_key: hit.model.key });
+      }
+      await carts.write(t, items);
+      const priced = cartLib.price(catalog, items);
+      setCount(res, priced.count);
+      if (json) return res.json({ ok: true, count: priced.count, added, skipped: pids.length - added, subtotal: rub(priced.subtotal) });
+      res.redirect('/cart');
+    } catch (e) { next(e); }
+  });
+
   app.post('/cart/update', async (req, res, next) => {
     try {
       await catalog.ensure();

@@ -32,7 +32,7 @@ function defaults(cfg) {
     loyalty: DEFAULT_LOYALTY,     // уровни и правила накопительной скидки покупателей (админка «Лояльность»)
     // наценка к ценам партнёра, % (0 - цена как у партнёра); merge - один товар у нескольких поставщиков показывать один раз,
     // pick - какого поставщика показывать: max - дороже, min - дешевле, avg - средняя цена (src/extmerge.js)
-    electronics: { markupPct: 0, showOldPrice: false, merge: true, pick: 'max' },
+    electronics: { markupPct: 0, showOldPrice: false, merge: true, pick: 'max', warranty: '', returnDays: 7 },
     // Оплата. Ссылка СБП (QR НСПК) и реквизиты правятся в админке («Настройки»). Нужны для QR-кода, перевода по реквизитам и платёжки.
     payment: {
       sbpEnabled: true,

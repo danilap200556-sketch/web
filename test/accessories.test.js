@@ -65,6 +65,24 @@ test.describe('подборка аксессуаров в карточке см�
     assert.equal(JSON.parse(r.text).ok, true);
   });
 
+  test('комплект: смартфон + самое дешёвое стекло + чехол для этой модели; одной кнопкой в корзину', async () => {
+    const ip = model(/iPhone 17 Pro 256/);
+    const b = cat().bundleFor(ip);
+    assert.deepEqual(b.extras.map((x) => x.title), ['Защитное стекло Remax для iPhone 17 Pro', 'Чехол Benks MagSafe для iPhone 17 Pro (Black)']);
+    assert.equal(b.total, 112990 + 990 + 3990);
+    const page = (await c.get(`/p/${ip.slug}`)).text;
+    assert.match(page, /data-bundle/);
+    assert.match(page, /Итого: <b data-bundle-total>117\s970\s₽<\/b>/);
+    const fresh = client(shop.base);
+    const glass = b.extras[0];
+    const r = await fresh.post('/cart/add-set', `pid=${ip.sizes[0].id}&pid=${glass.sizes[0].id}`, { headers: { 'x-fetch': '1' } });
+    const data = JSON.parse(r.text);
+    assert.equal(data.ok, true);
+    assert.equal(data.added, 2);
+    assert.equal(data.count, 2);
+    assert.equal(cat().bundleFor(model(/стекло Remax/)), null, 'у аксессуара комплекта нет');
+  });
+
   test('фильтр «Для устройства» находит стекло «для iPhone 17 Pro/17 Pro Max» и по 17 Pro Max', async () => {
     const res = cat().search({ dept: 'elektronika', type: 'Аксессуары', for: 'iPhone 17 Pro Max' });
     assert.deepEqual(res.items.map((m) => m.title), ['Защитное стекло для iPhone 17 Pro/17 Pro Max']);

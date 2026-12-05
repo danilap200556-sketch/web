@@ -7,6 +7,7 @@ const { priceOf, extPhoto, detectBrand } = require('../ext');
 const { photoUrl } = require('../shopviews');
 const { pager } = require('./layout');
 const { can } = require('./auth');
+const { PICKS } = require('../extmerge');
 
 const PAGE = 50;
 const MAX_PRICE = 100_000_000;
@@ -204,10 +205,50 @@ module.exports = function mount({ db, auth, render, fmt, router, settings, partn
     } catch (e) { next(e); }
   });
 
+  // ---------- Один товар у нескольких поставщиков ----------
+  const srcTitle = (source) => (partner.get(source) || {}).name || source;
+  const mergeCard = (req, e) => {
+    const groups = catalog.mergeGroups || [];
+    const pick = PICKS[e.pick] ? e.pick : 'max';
+    const on = e.merge !== false;
+    const hidden = groups.reduce((a, g) => a + g.members.length - 1, 0);
+    return html`<section class="card card--pad">
+      <h2>Один товар у нескольких поставщиков</h2>
+      <p class="muted">Если один и тот же товар (модель, память, цвет, SIM/eSIM, размер ремешка) есть у нескольких поставщиков, на сайте он показывается один раз.
+        Какого поставщика показывать - выберите ниже. Учитываются только поставщики, у которых товар сейчас в наличии: пропал у выбранного - сайт сам покажет следующего.
+        Цены сверяются при каждом обновлении каталогов поставщиков. Ссылки и корзины покупателей при смене поставщика не ломаются.</p>
+      <form method="post" action="/admin/electronics/merge" class="mform__grid">${req.adminCsrf}
+        <label class="check field--wide"><input type="checkbox" name="merge" ${on ? 'checked' : ''}><span>Показывать одинаковые товары один раз</span></label>
+        <fieldset class="field--wide apmode"><legend>Какую цену показывать</legend>
+          ${Object.entries(PICKS).map(([k, t]) => html`<label class="check"><input type="radio" name="pick" value="${k}" ${pick === k ? 'checked' : ''}><span><b>${t[0].toUpperCase() + t.slice(1)}</b>${k === 'max' ? ' - поставщик с самой высокой ценой' : k === 'min' ? ' - поставщик с самой низкой ценой' : ' - средняя цена поставщиков (карточка товара - от поставщика с ценой ближе к средней)'}</span></label>`)}
+        </fieldset>
+        <div class="mform__foot"><button class="btn btn--primary" type="submit">Сохранить</button></div>
+      </form>
+      ${on ? html`<p>Сейчас одинаковых товаров у разных поставщиков: <b>${num(groups.length)}</b>, скрыто копий: <b>${num(hidden)}</b>.</p>
+      ${groups.length ? html`<div class="tablewrap"><table class="table"><thead><tr><th>Товар на сайте</th><th>Поставщики и цены (с наценкой)</th><th>На сайте</th></tr></thead><tbody>
+        ${groups.slice(0, 100).map((g) => html`<tr><td><a href="/p/${g.shown.slug}" target="_blank" rel="noopener">${g.shown.title}</a></td>
+          <td>${g.members.map((m, i) => html`${i ? html`<br>` : ''}${m === g.shown ? html`<b>✓ ${srcTitle(m.ext.source)}: ${rub(m.price)}</b>` : html`${srcTitle(m.ext.source)}: ${rub(m.price)}`}${m.inStock ? '' : html` <span class="muted">(нет в наличии)</span>`}`)}</td>
+          <td><b>${rub(g.shown.price)}</b></td></tr>`)}
+      </tbody></table></div>${groups.length > 100 ? html`<p class="muted">Показаны первые 100 из ${num(groups.length)}.</p>` : ''}` : html`<p class="empty-note">Одинаковых товаров у разных поставщиков сейчас нет.</p>`}` : ''}
+    </section>`;
+  };
+
+  router.post('/electronics/merge', auth.require('electronics'), async (req, res, next) => {
+    try {
+      const cur = (await settings.get()).electronics || {};
+      const pick = PICKS[req.body.pick] ? req.body.pick : 'max';
+      await settings.set({ electronics: { ...cur, merge: req.body.merge === 'on', pick } });
+      catalog.invalidate();
+      res.flash('ok', req.body.merge === 'on' ? `Сохранено: одинаковые товары - один раз, цена: ${PICKS[pick]}` : 'Сохранено: одинаковые товары показываются у каждого поставщика');
+      res.redirect('/admin/electronics');
+    } catch (e) { next(e); }
+  });
+
   router.get('/electronics', auth.require('electronics'), async (req, res, next) => {
     try {
       const sts = await Promise.all(partner.list.map((p) => p.status()));
       const s = await settings.get();
+      await catalog.ensure();
       const chip = (cls, text) => html`<span class="chip ${cls}">${text}</span>`;
       const card = (st) => {
         const l = st.listing;
@@ -240,7 +281,8 @@ module.exports = function mount({ db, auth, render, fmt, router, settings, partn
           <label class="check field--wide"><input type="checkbox" name="showOldPrice" ${(s.electronics || {}).showOldPrice ? 'checked' : ''}><span>Показывать зачёркнутую цену поставщика как скидку <small class="muted">(у поставщиков зачёркнутая цена стоит почти у каждого товара; включайте, только если уверены, что это настоящая скидка)</small></span></label>
           <div class="mform__foot"><button class="btn btn--primary" type="submit">Сохранить</button></div>
         </form>
-      </section>`;
+      </section>
+      ${mergeCard(req, s.electronics || {})}`;
       await render(req, res, 'electronics', { title: 'Электроника', body });
     } catch (e) { next(e); }
   });
@@ -259,7 +301,7 @@ module.exports = function mount({ db, auth, render, fmt, router, settings, partn
     try {
       const v = parseFloat(String(req.body.markupPct || '0').replace(',', '.'));
       if (!Number.isFinite(v) || v < 0 || v > 100) res.flash('err', 'Наценка: число от 0 до 100');
-      else { await settings.set({ electronics: { markupPct: Math.round(v * 100) / 100, showOldPrice: req.body.showOldPrice === 'on' } }); catalog.invalidate(); res.flash('ok', 'Наценка сохранена'); }
+      else { await settings.set({ electronics: { ...((await settings.get()).electronics || {}), markupPct: Math.round(v * 100) / 100, showOldPrice: req.body.showOldPrice === 'on' } }); catalog.invalidate(); res.flash('ok', 'Наценка сохранена'); }
       res.redirect('/admin/electronics');
     } catch (e) { next(e); }
   });

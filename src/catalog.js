@@ -8,6 +8,7 @@ const { loadOwn, buildOwnModels } = require('./own');
 const { parseSpecs, SPEC_FACETS, SPEC_PARAMS, numOf } = require('./specs');
 const { preorderable, preSize } = require('./sizegrid');
 const { modelLine } = require('./modelline');
+const { mergeExt } = require('./extmerge');
 
 const PAGE_SIZE = 24;
 // Заказы в этих статусах держат товар в резерве: из остатка склада вычитаем, пока склад не списал его сам
@@ -243,12 +244,22 @@ class Catalog {
       indexModel(m);
       models.push(m);
     }
+    // Один товар у нескольких поставщиков электроники - на сайте один раз, по правилу из админки (дороже / дешевле / средняя)
+    const ecfg = cfg.electronics || {};
+    this.mergeGroups = ecfg.merge === false ? [] : mergeExt(models, { pick: ecfg.pick || 'max' });
     this.allModels = models; // с учётом скрытых - для админки
     this.models = models.filter((m) => !m.hidden);
     this.bySlug = new Map(this.models.map((m) => [m.slug, m]));
     this.byKey = new Map(models.map((m) => [m.key, m]));
     this.byProduct = new Map();
     for (const m of models) for (const s of m.sizes) this.byProduct.set(s.id, { model: m, size: s });
+    // Скрытая копия склеенного товара: её ссылка и номер в корзине ведут на показанный товар (поставщик сменился - у покупателя ничего не пропадает)
+    for (const m of models) {
+      const to = m.mergedInto && this.byKey.get(m.mergedInto);
+      if (!to || to.hidden) continue;
+      if (!this.bySlug.has(m.slug)) this.bySlug.set(m.slug, to);
+      for (const s of m.sizes) this.byProduct.set(s.id, { model: to, size: to.sizes[0] });
+    }
     // Под заказ: номер размера ведёт к модели и цене модели; заказать можно, пока модель обувная и видима, а «под заказ» включён
     this.preorderCfg = cfg.preorder || null;
     for (const r of preRows) this.addPre(r);

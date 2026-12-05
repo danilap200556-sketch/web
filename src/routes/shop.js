@@ -475,6 +475,8 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
     try {
     const ctx = req.ctx;
     const m = catalog.bySlug.get(String(req.params.slug).toLowerCase());
+    // Ссылка на копию товара другого поставщика (склеены в один) - постоянная переадресация на показанный товар
+    if (m && m.slug !== String(req.params.slug).toLowerCase()) return res.redirect(301, `/p/${m.slug}${req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : ''}`);
     if (!m) return send(req, res, {
       title: 'Модель не найдена', noindex: true,
       body: html`<section class="wrap empty"><p class="eyebrow">Нет такой модели</p><h1>Эта пара уже недоступна</h1><p>Возможно, её убрали с продажи. Посмотрите похожие в каталоге.</p><p><a class="btn" href="/catalog">В каталог ${icon('arrow-right')}</a></p></section>`,

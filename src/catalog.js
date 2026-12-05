@@ -107,10 +107,16 @@ function passes(m, c, except) {
   // Характеристики электроники (линейка, память, SIM...): внутри одной - «или», между разными - «и»
   for (const f of SPEC_FACETS) {
     const want = c[f.crit];
-    if (want.length && !skip(except, f.param) && !want.includes((m.specs || {})[f.field])) return false;
+    if (want.length && !skip(except, f.param) && !specValues(m, f).some((v) => want.includes(v))) return false;
   }
   return true;
 }
+
+// Значения характеристики у товара: обычно одно; «Для устройства» у аксессуара - все устройства, к которым он подходит
+const specValues = (m, f) => { const sp = m.specs || {}; return f.field === 'for' && sp.fits ? sp.fits : [sp[f.field]]; };
+
+// Характеристики, которые зависят от модели (при выборе плитки модели не учитываются): память, SIM, цвет…
+const CHILD_SPEC_PARAMS = ['mem', 'ram', 'sim', 'net', 'chip', 'screen', 'case', 'color'];
 
 function countBy(list, pick) {
   const map = new Map();
@@ -147,6 +153,7 @@ class Catalog {
     this.sitePricesState = null;
     this.queueOk = null; // null - ещё не проверяли; false - очереди списания нет
     this.models = [];
+    this.afterLoad = [];
     this.bySlug = new Map();
     this.byProduct = new Map();
     this.loadedAt = 0;
@@ -258,9 +265,27 @@ class Catalog {
     this.models = models.filter((m) => !m.hidden);
     this.bySlug = new Map(this.models.map((m) => [m.slug, m]));
     this.byKey = new Map(models.map((m) => [m.key, m]));
+    // Аксессуары по устройствам: «iPhone 17 Pro» -> чехлы, стёкла, зарядки для него (подборка в карточке смартфона)
+    this.accByFit = new Map();
+    for (const m of this.models) {
+      const sp = m.specs || {};
+      if (m.type !== 'Аксессуары' || !sp.for) continue;
+      for (const fit of sp.fits || [sp.for]) {
+        if (!this.accByFit.has(fit)) this.accByFit.set(fit, []);
+        this.accByFit.get(fit).push(m);
+      }
+    }
     // Соседние варианты электроники (память, цвет, SIM той же модели) - для кнопок выбора в карточке
     this.variantGroups = new Map();
+    this.deviceLines = new Set();
+    this.byFamily = new Map();      // бренд|линейка|тип -> устройства: «Сравнить с iPhone 17 Pro Max» в карточке   // линейки и модели устройств на сайте: ссылки «Подходит к: iPhone 17 Pro» в карточке аксессуара
     for (const m of this.models) {
+      if (m.type !== 'Аксессуары' && m.specs && m.specs.family) {
+        this.deviceLines.add(m.specs.family);
+        if (m.specs.line) this.deviceLines.add(m.specs.line);
+        const fk = `${m.brand}|${m.specs.family}|${m.type}`;
+        if (m.specs.line) { if (!this.byFamily.has(fk)) this.byFamily.set(fk, []); this.byFamily.get(fk).push(m); }
+      }
       const k = groupKey(m);
       if (!k) continue;
       if (!this.variantGroups.has(k)) this.variantGroups.set(k, []);
@@ -279,6 +304,7 @@ class Catalog {
     this.preorderCfg = cfg.preorder || null;
     for (const r of preRows) this.addPre(r);
     this.loadedAt = Date.now();
+    for (const f of this.afterLoad) Promise.resolve().then(f).catch(() => {});   // история цен и подписки (src/pricewatch.js) - в фоне
   }
 
   // Сколько пар держат в резерве незавершённые заказы. Нет очереди списания (таблицы нет или прав) - считаем без неё.
@@ -353,6 +379,25 @@ class Catalog {
     const forType = base.filter((m) => passes(m, c, ['type', ...SPEC_PARAMS]));
     const forSize = base.filter((m) => passes(m, c, 'size'));
     const forPrice = base.filter((m) => passes(m, c, 'price'));
+    // Плитки моделей вверху раздела электроники (iPhone 17 Pro, iPhone 17, AirPods 4…): с фото и ценой «от», без учёта выбранной
+    // модели и её характеристик (память, цвет - у разных моделей свои)
+    let tiles = [];
+    if (c.dept === 'elektronika' && (c.types.length || c.brands.length || c.fams.length || tokens)) {
+      const byLine = new Map();
+      for (const m of base) {
+        const sp = m.specs || {};
+        if (m.dept !== 'electronics' || m.type === 'Аксессуары' || !sp.line || !passes(m, c, ['model', ...CHILD_SPEC_PARAMS])) continue;
+        if (!byLine.has(sp.line)) byLine.set(sp.line, []);
+        byLine.get(sp.line).push(m);
+      }
+      tiles = [...byLine].map(([line, xs]) => {
+        const live = xs.filter((x) => x.inStock);
+        const pool = live.length ? live : xs;
+        const pic = [...pool].filter((x) => x.cover).sort((a, b) => a.price - b.price)[0];
+        return { line, count: xs.length, inStock: live.length, from: Math.min(...pool.map((x) => x.price)), cover: pic ? pic.cover : null };
+      }).sort((a, b) => b.count - a.count || a.line.localeCompare(b.line, 'ru')).slice(0, 16);
+      if (tiles.length < 2) tiles = [];
+    }
     const brands = [...countBy(forBrand, (m) => [m.brand])].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
     const types = [...countBy(forType, (m) => [m.type])].sort((a, b) => b[1] - a[1]);
     const sizeCounts = countBy(forSize, (m) => m.sizes.filter((s) => s.qty > 0 && s.size).map((s) => s.size));
@@ -362,12 +407,13 @@ class Catalog {
     const specs = {};
     for (const f of SPEC_FACETS) {
       // линейка - «родитель» остальных характеристик: её счётчики не зависят от них, иначе после выбора eSIM другие линейки пропали бы из списка
-      const counts = [...countBy(base.filter((m) => passes(m, c, f.param === 'fam' ? SPEC_PARAMS : f.param)), (m) => [(m.specs || {})[f.field]])];
+      const counts = [...countBy(base.filter((m) => passes(m, c, f.param === 'fam' ? SPEC_PARAMS : f.param)), (m) => specValues(m, f))];
       counts.sort(f.sort === 'num' ? (a, b) => numOf(a[0]) - numOf(b[0]) : (a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0]), 'ru'));
       specs[f.param] = counts;
     }
     return {
       criteria: c, items, total, page, pages, pageSize,
+      tiles,
       facets: { brands, types, lines, sizes, specs, priceMin: prices.length ? Math.min(...prices) : 0, priceMax: prices.length ? Math.max(...prices) : 0 },
     };
   }
@@ -394,6 +440,73 @@ class Catalog {
   variants(m) {
     const k = groupKey(m);
     return k ? variantsOf(m, (this.variantGroups || new Map()).get(k)) : [];
+  }
+
+  // Подборка аксессуаров к устройству: сначала именно для этой модели (iPhone 17 Pro), потом для всей линейки (iPhone);
+  // по очереди из каждого вида (стекло, чехол, зарядка...), в наличии и с фото, внутри вида - дешевле.
+  // Возвращает { line, items, kinds: [[вид, сколько для этой модели]] } или null.
+  accessoriesFor(m, n = 8) {
+    const sp = m.specs || {};
+    if (m.dept !== 'electronics' || m.type === 'Аксессуары' || !sp.family || !this.accByFit) return null;
+    const line = sp.line || sp.family;
+    const exact = (this.accByFit.get(line) || []).filter((x) => x.inStock);
+    const wide = line !== sp.family ? (this.accByFit.get(sp.family) || []).filter((x) => x.inStock && !exact.includes(x)) : [];
+    if (!exact.length && !wide.length) return null;
+    const ORDER = ['Защитные стёкла и плёнки', 'Чехлы и обложки', 'Зарядки и кабели', 'Ремешки'];
+    const rank = (k) => { const i = ORDER.indexOf(k); return i < 0 ? ORDER.length : i; };
+    const byKind = new Map();
+    const better = (a, b) => Number(Boolean(b.cover)) - Number(Boolean(a.cover)) || a.price - b.price;
+    for (const [list, tier] of [[exact, 0], [wide, 1]]) {
+      for (const x of [...list].sort(better)) {
+        const k = (x.specs || {}).acc || 'Другие аксессуары';
+        if (!byKind.has(k)) byKind.set(k, [[], []]);
+        byKind.get(k)[tier].push(x);
+      }
+    }
+    const kinds = [...byKind.keys()].sort((a, b) => rank(a) - rank(b) || byKind.get(b)[0].length - byKind.get(a)[0].length);
+    const queues = kinds.map((k) => [...byKind.get(k)[0], ...byKind.get(k)[1]]);
+    const items = [];
+    const seen = new Set();
+    for (let round = 0; items.length < n && queues.some((q) => q.length); round++) {
+      for (const q of queues) {
+        while (q.length && seen.has(q[0].key)) q.shift();
+        if (q.length && items.length < n) { const x = q.shift(); seen.add(x.key); items.push(x); }
+      }
+    }
+    return { line, items, kinds: kinds.map((k) => [k, byKind.get(k)[0].length]).filter(([, c]) => c > 0) };
+  }
+
+  // Комплект к устройству в наличии: самое дешёвое стекло и чехол именно для этой модели (в наличии, с фото). null - собрать не из чего
+  bundleFor(m) {
+    const sp = m.specs || {};
+    if (!m.inStock || m.dept !== 'electronics' || m.type === 'Аксессуары' || !sp.line || !this.accByFit) return null;
+    const list = (this.accByFit.get(sp.line) || []).filter((x) => x.inStock && x.cover && x.sizes[0] && x.sizes[0].qty > 0);
+    const pick = (kind) => list.filter((x) => (x.specs || {}).acc === kind).sort((a, b) => a.price - b.price)[0];
+    const extras = [pick('Защитные стёкла и плёнки'), pick('Чехлы и обложки')].filter(Boolean);
+    return extras.length ? { device: m, extras, total: m.price + extras.reduce((a, x) => a + x.price, 0) } : null;
+  }
+
+  // С чем сравнить устройство: соседние модели той же линейки (iPhone 17 Pro -> 17 Pro Max, 17, Air). От каждой - вариант
+  // с той же памятью и SIM, если есть, в наличии и подешевле. [{ line, model }], сначала модели, у которых больше товаров
+  compareWith(m, n = 4) {
+    const sp = m.specs || {};
+    if (!sp.line || !this.byFamily) return [];
+    const list = this.byFamily.get(`${m.brand}|${sp.family}|${m.type}`) || [];
+    const byLine = new Map();
+    for (const x of list) if (x.specs.line !== sp.line) { if (!byLine.has(x.specs.line)) byLine.set(x.specs.line, []); byLine.get(x.specs.line).push(x); }
+    const score = (x) => (x.specs.storage === sp.storage ? 4 : 0) + (x.specs.sim === sp.sim ? 2 : 0) + (x.inStock ? 1 : 0);
+    return [...byLine].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0], 'ru')).slice(0, n)
+      .map(([line, xs]) => ({ line, model: [...xs].sort((a, b) => score(b) - score(a) || a.price - b.price)[0] }));
+  }
+
+  // Что ещё есть у модели (для сравнения): память и цвета соседних вариантов, цены от и до
+  variantSummary(m) {
+    const k = groupKey(m);
+    const group = (k && this.variantGroups && this.variantGroups.get(k)) || [m];
+    const prices = group.map((x) => x.price).filter(Boolean);
+    const storages = [...new Set(group.map((x) => (x.specs || {}).storage).filter(Boolean))].sort((a, b) => numOf(a) - numOf(b));
+    const colors = [...new Set(group.map((x) => (x.specs || {}).color).filter(Boolean))];
+    return { count: group.length, min: Math.min(...prices), max: Math.max(...prices), storages, colors };
   }
 
   // Похожие: тот же тип, сначала тот же бренд

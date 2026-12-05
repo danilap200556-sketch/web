@@ -408,6 +408,34 @@ const SCHEMA = [
      manual BOOLEAN NOT NULL DEFAULT FALSE,
      summary TEXT NOT NULL DEFAULT ''
    )`,
+  // История цен электроники на сайте (src/pricewatch.js): строка - когда показанная цена или наличие изменились. Для «Цена снизилась» в карточке
+  `CREATE TABLE IF NOT EXISTS webshop.price_log (
+     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     model_key TEXT NOT NULL,
+     price NUMERIC(12,2) NOT NULL,
+     in_stock BOOLEAN NOT NULL,
+     at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS price_log_key_idx ON webshop.price_log (model_key, at DESC)`,
+  // Подписки покупателей: kind price - «сообщить, когда подешевеет» (дешевле price), stock - «сообщить о поступлении». Почта или Telegram
+  `CREATE TABLE IF NOT EXISTS webshop.watches (
+     id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     kind TEXT NOT NULL,
+     model_key TEXT NOT NULL,
+     title TEXT NOT NULL DEFAULT '',
+     slug TEXT NOT NULL DEFAULT '',
+     price NUMERIC(12,2) NOT NULL DEFAULT 0,
+     email TEXT NOT NULL DEFAULT '',
+     telegram_id BIGINT,
+     customer_id INTEGER,
+     token TEXT NOT NULL UNIQUE,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     notified_at TIMESTAMPTZ,
+     attempts INTEGER NOT NULL DEFAULT 0,
+     next_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     error TEXT NOT NULL DEFAULT ''
+   )`,
+  `CREATE INDEX IF NOT EXISTS watches_open_idx ON webshop.watches (model_key) WHERE notified_at IS NULL`,
 ];
 
 module.exports = { SCHEMA };

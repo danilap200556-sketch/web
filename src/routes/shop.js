@@ -16,7 +16,19 @@ const SIZES_QUICK = ['36', '37', '38', '39', '40', '41', '42', '43', '44', '45',
 
 const { SPEC_FACETS, CHILD_PARAMS } = require('../specs');
 
-module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pages }, shopCtx, send) {
+const sec = require('../security');
+// Ответы на подписку (в карточке после отправки формы без скриптов - по ?watch=код)
+const WATCH_MSG = {
+  ok: { ok: true, text: 'Готово: напишем, как только это случится.' },
+  already: { ok: true, text: 'Вы уже подписаны на это уведомление.' },
+  email: { ok: false, text: 'Проверьте адрес почты.' },
+  nomail: { ok: false, text: 'Письма пока не отправляются. Войдите через Telegram - уведомление придёт туда.' },
+  many: { ok: false, text: 'Слишком много подписок подряд, попробуйте позже.' },
+  gone: { ok: false, text: 'Этого товара уже нет на сайте.' },
+};
+
+module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pages, pricewatch }, shopCtx, send) {
+  const watchLimiter = new sec.RateLimiter(10, 10 * 60_000);   // подписки с одного адреса: не больше 10 за 10 минут
   // ---------- Главная ----------
   app.get('/', shopCtx, async (req, res, next) => {
     try {
@@ -417,6 +429,15 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
         </div>
       </div>
       ${quickBar(c, req.query, r)}
+      ${r.tiles && r.tiles.length ? html`<nav class="ltiles" aria-label="Модели"><ul class="ltiles__list">${r.tiles.map((t) => {
+        const on = c.models.includes(t.line);
+        const p = new URLSearchParams();
+        for (const [k, v] of Object.entries(req.query)) if (!['page', 'model', 'mem', 'ram', 'sim', 'net', 'chip', 'screen', 'case', 'color'].includes(k)) for (const x of [].concat(v)) p.append(k, String(x));
+        if (!on) p.append('model', t.line);
+        return html`<li><a class="ltile${on ? ' is-active' : ''}" href="/catalog?${p.toString()}" ${on ? raw('aria-pressed="true"') : ''}>
+          <span class="ltile__img">${t.cover ? html`<img src="${photoUrl(t.cover, 360)}" alt="" width="120" height="120" loading="lazy" decoding="async">` : ''}</span>
+          <b class="ltile__t">${t.line}</b><small class="ltile__p">${t.inStock ? html`от ${rub(t.from)}` : 'нет в наличии'}</small></a></li>`;
+      })}</ul></nav>` : ''}
       ${chips.length ? html`<div class="fchips">${chips}<a class="fchips__reset" href="/catalog${c.dept ? '?dept=' + c.dept : ''}">Сбросить всё</a></div>` : ''}
       <div class="catalog__cols">
         <aside class="filters" id="filters" data-filters>
@@ -476,6 +497,75 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
   // Старые/короткие адреса отделов
   for (const d of Object.values(DEPARTMENTS)) app.get(`/${d.slug}`, (req, res) => res.redirect(301, `/catalog?dept=${d.slug}`));
 
+  // ---------- Сравнение двух моделей: /compare?a=slug&b=slug ----------
+  const CMP_ROWS = [['line', 'Модель'], ['storage', 'Память'], ['ram', 'Оперативная память'], ['chip', 'Чип'], ['screen', 'Диагональ'],
+    ['case', 'Размер корпуса'], ['sim', 'SIM'], ['net', 'Связь'], ['color', 'Цвет']];
+  app.get('/compare', shopCtx, async (req, res, next) => {
+    try {
+      await catalog.ensure();
+      const get = (s) => catalog.bySlug.get(String(s || '').toLowerCase().slice(0, 300));
+      const a = get(req.query.a);
+      const b = get(req.query.b);
+      if (!a || !b) return send(req, res, { title: 'Сравнение', noindex: true,
+        body: html`<section class="wrap empty"><p class="eyebrow">Сравнение</p><h1>Нечего сравнивать</h1><p>Откройте карточку смартфона, часов или ноутбука и нажмите «Сравнить с …».</p><p><a class="btn" href="/catalog?dept=elektronika">В электронику ${icon('arrow-right')}</a></p></section>` }, 404);
+      req.ctx.dept = 'elektronika';
+      const cols = [a, b].map((m) => ({ m, sp: m.specs || {}, vs: catalog.variantSummary(m), alt: catalog.compareWith(m, 8) }));
+      const rows = CMP_ROWS.filter(([f]) => cols.some((c) => c.sp[f]));
+      const diff = (f) => cols[0].sp[f] !== cols[1].sp[f];
+      const cell = (c, i) => html`<div class="cmp__col">
+        <a class="cmp__img" href="/p/${c.m.slug}">${c.m.cover ? html`<img src="${photoUrl(c.m.cover, 640)}" alt="${c.m.title}" width="320" height="320">` : ''}</a>
+        <h2 class="cmp__t"><a href="/p/${c.m.slug}">${c.m.model || c.m.title}</a></h2>
+        <p class="cmp__p">${rub(c.m.price)} <span class="stockline${c.m.inStock ? ' is-in' : ''}">${c.m.inStock ? 'В наличии' : 'Нет в наличии'}</span></p>
+        <p><a class="btn btn--block" href="/p/${c.m.slug}">${c.m.inStock ? html`${icon('bag')} Купить` : 'Открыть карточку'}</a></p>
+        ${c.alt.length ? html`<form class="cmp__swap" action="/compare" method="get"><input type="hidden" name="${i ? 'a' : 'b'}" value="${cols[i ? 0 : 1].m.slug}">
+          <label><span class="muted">Заменить на</span><select name="${i ? 'b' : 'a'}" data-autosubmit>${[{ line: (c.sp.line || c.m.title), model: c.m }, ...c.alt].map((x) => html`<option value="${x.model.slug}" ${x.model === c.m ? raw('selected') : ''}>${x.line}</option>`)}</select></label>
+          <noscript><button class="btn btn--sm" type="submit">Показать</button></noscript></form>` : ''}
+      </div>`;
+      const body = html`<section class="wrap cmp">
+        <nav class="crumbs" aria-label="Путь"><a href="/">Главная</a>${icon('chevron-right')}<a href="/catalog?dept=elektronika">Электроника</a>${icon('chevron-right')}<span>Сравнение</span></nav>
+        <h1 class="cmp__h">${cols[0].sp.line || a.title} или ${cols[1].sp.line || b.title}?</h1>
+        <div class="cmp__grid">${cols.map(cell)}</div>
+        <table class="cmp__table"><tbody>
+          <tr class="${a.price !== b.price ? 'is-diff' : ''}"><th>Цена</th>${cols.map((c) => html`<td>${rub(c.m.price)}</td>`)}</tr>
+          ${rows.map(([f, t]) => html`<tr class="${diff(f) ? 'is-diff' : ''}"><th>${t}</th>${cols.map((c) => html`<td>${c.sp[f] || '-'}</td>`)}</tr>`)}
+          <tr><th>Варианты памяти</th>${cols.map((c) => html`<td>${c.vs.storages.length ? c.vs.storages.join(' · ') : '-'}</td>`)}</tr>
+          <tr><th>Цвета</th>${cols.map((c) => html`<td>${c.vs.colors.length ? c.vs.colors.join(', ') : '-'}</td>`)}</tr>
+          <tr><th>Цены всех вариантов</th>${cols.map((c) => html`<td>${c.vs.min === c.vs.max ? rub(c.vs.min) : html`от ${rub(c.vs.min)} до ${rub(c.vs.max)}`}</td>`)}</tr>
+        </tbody></table>
+        <p class="muted cmp__note">Характеристики взяты из названий товаров у поставщиков. Строки, где модели отличаются, выделены.</p>
+      </section>`;
+      send(req, res, { title: `Сравнение: ${cols[0].sp.line || a.title} и ${cols[1].sp.line || b.title}`, noindex: true, body, bodyClass: 'page-compare' });
+    } catch (e) { next(e); }
+  });
+
+  // ---------- Подписки «Сообщить, когда подешевеет / о поступлении» (src/pricewatch.js) ----------
+  app.post('/watch', async (req, res, next) => {
+    try {
+      const json = req.get('x-fetch') === '1';
+      await catalog.ensure();
+      const m = catalog.bySlug.get(String(req.body.slug || '').toLowerCase().slice(0, 300));
+      const back = (code) => (json ? res.status(code === 'ok' || code === 'already' ? 200 : 400).json({ ok: code === 'ok' || code === 'already', code, text: WATCH_MSG[code].text })
+        : res.redirect(303, m ? `/p/${m.slug}?watch=${code}#watch` : '/catalog'));
+      if (!m || !pricewatch) return back('gone');
+      const ip = req.ip || '';
+      if (watchLimiter.blocked(ip)) return back('many');
+      watchLimiter.fail(ip);
+      const cust = req.customer || null;
+      const viaTg = req.body.via === 'tg' && cust && cust.telegram_id && cust.tg_notify !== false;
+      const kind = req.body.kind === 'stock' && !m.inStock ? 'stock' : 'price';
+      const r = await pricewatch.subscribe({ kind, m, email: viaTg ? '' : req.body.email, telegramId: viaTg ? cust.telegram_id : null, customerId: cust ? cust.id : null, token: sec.randomId(18) });
+      if (!r.ok) return back(/почт/i.test(r.error) && /Telegram/.test(r.error) ? 'nomail' : 'email');
+      return back(r.already ? 'already' : 'ok');
+    } catch (e) { next(e); }
+  });
+  app.get('/watch/off', shopCtx, async (req, res, next) => {
+    try {
+      const title = pricewatch ? await pricewatch.unsubscribe(req.query.t) : null;
+      send(req, res, { title: 'Уведомление отменено', noindex: true,
+        body: html`<section class="wrap empty"><p class="eyebrow">Уведомления</p><h1>${title ? 'Вы отписались' : 'Подписка не найдена'}</h1><p>${title ? html`Больше не напишем про «${title}».` : 'Возможно, вы уже отписались или уведомление уже пришло.'}</p><p><a class="btn" href="/catalog">В каталог ${icon('arrow-right')}</a></p></section>` });
+    } catch (e) { next(e); }
+  });
+
   // ---------- Карточка модели ----------
   app.get('/p/:slug', shopCtx, async (req, res, next) => {
     try {
@@ -500,7 +590,16 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
     const preOn = Boolean(sg && sg.tiles.some((t) => t.pre));
     const pre = st0.preorder || {};
     const preNote = `Под заказ: обычная доставка ${pre.normal || '25-35 дней'} или экспресс ${pre.express || '7-14 дней'}${Number(pre.expressFee) ? ` (+${rub(Number(pre.expressFee))})` : ''}. Цена та же, оплата заранее.`;
-    const variantRows = m.dept === 'electronics' ? catalog.variants(m) : [];   // кнопки «Память / Цвет / SIM» - соседние товары той же модели
+    const variantRows = m.dept === 'electronics' ? catalog.variants(m) : [];
+    const drop = pricewatch && m.dept === 'electronics' ? await pricewatch.drop(m).catch(() => null) : null;   // «Цена снизилась»
+    const watchKind = m.dept !== 'electronics' ? '' : m.inStock ? 'price' : 'stock';                            // подписка: подешевеет / поступит
+    const cust = req.customer || null;
+    const watchTg = Boolean(cust && cust.telegram_id && cust.tg_notify !== false);
+    const watchMsg = WATCH_MSG[String(req.query.watch || '')] || '';
+    const cmp = m.dept === 'electronics' && m.type !== 'Аксессуары' ? catalog.compareWith(m, 4) : [];   // «Сравнить с iPhone 17 Pro Max»
+    const bundle = catalog.bundleFor(m);                                            // «Комплект: смартфон + стекло + чехол»
+    const accs = catalog.accessoriesFor(m, 8);                                  // чехлы, стёкла, зарядки именно для этой модели
+    const fitsTo = m.type === 'Аксессуары' ? ((m.specs || {}).fits || [(m.specs || {}).for]).filter(Boolean) : [];   // аксессуар: к каким устройствам подходит   // кнопки «Память / Цвет / SIM» - соседние товары той же модели
     const descr = isExt ? await partner.description(m.ext.id) : m.description;
     if (isExt) partner.refreshDetail(m.ext.id).catch(() => {}); // карточка у партнёра подгружается в фоне: фото станут чётче
     const jsonLd = {
@@ -510,6 +609,9 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
       offers: { '@type': 'Offer', priceCurrency: 'RUB', price: String(m.price), ...(m.oldPrice && m.saleTo ? { priceValidUntil: m.saleTo } : {}), availability: m.inStock ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock', url: `${ctx.baseUrl}/p/${m.slug}` },
     };
     const d = ctx.deliveryData;
+    const ecfg0 = (ctx.settings || {}).electronics || {};
+    const trustReturn = Number(ecfg0.returnDays) > 0 ? Number(ecfg0.returnDays) : 7;     // как на странице «Доставка и оплата»
+    const trustWarranty = String(ecfg0.warranty || '').trim();                            // «1 год», «производителя» - из админки; пусто - не пишем
     const minDelivery = d.methods.filter((x) => x.active).map((x) => ({ x, q: quote(x, m.price, false) })).sort((a, b) => a.q.price - b.q.price)[0];
     const body = html`
     <section class="wrap pdp">
@@ -525,10 +627,18 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
           <p class="buy__meta">${[m.brand, m.type].filter(Boolean).join(' · ')}</p>
           <h1 class="buy__title">${m.model || m.title}</h1>
           ${m.colorway ? html`<p class="buy__color">${m.colorway}</p>` : ''}
+          ${fitsTo.length ? html`<p class="buy__fits">Подходит к: ${fitsTo.map((f, i) => html`${i ? ', ' : ''}${catalog.deviceLines && catalog.deviceLines.has(f) ? html`<a href="/catalog?${qs({ dept: 'elektronika', [/\d/.test(f) ? 'model' : 'fam']: f })}">${f}</a>` : f}`)}</p>` : ''}
           ${variantRows.length ? html`<div class="vsel">${variantRows.map((r) => html`<div class="vsel__row"><p class="vsel__head"><b>${r.title}</b>${(r.options.find((o) => o.active) || {}).label ? html`<span class="muted">${r.options.find((o) => o.active).label}</span>` : ''}</p>
             <div class="vsel__opts" role="list">${r.options.map((o) => html`<a role="listitem" class="vopt${o.active ? ' is-active' : ''}${o.inStock ? '' : ' is-off'}${o.exact || o.active ? '' : ' is-near'}" href="/p/${o.slug}" ${o.active ? raw('aria-current="true"') : ''} title="${o.inStock ? (o.exact || o.active ? '' : 'Другая комплектация: остальные параметры подобраны ближайшие') : 'Нет в наличии'}">${o.swatch ? html`<i class="vopt__dot ${o.swatch}"></i>` : ''}<span class="vopt__l">${o.label}</span><small class="vopt__p">${o.inStock ? rub(o.price) : 'нет'}</small></a>`)}</div></div>`)}</div>` : ''}
           <p class="buy__price">${m.oldPrice ? html`<span class="price price--lg price--sale">${rub(m.price)}</span><s class="price-old price-old--lg">${rub(m.oldPrice)}</s><span class="chip chip--sale">−${m.discount}%</span>` : html`<span class="price price--lg">${m.priceMax > m.price && !firstFree ? 'от ' : ''}${rub(firstFree ? firstFree.price : m.price)}</span>`}
             ${m.inStock ? html`<span class="stockline is-in">${isExt ? 'В наличии' : html`В наличии: ${availSizes.length} ${plural(availSizes.length, 'размер', 'размера', 'размеров')}`}</span>` : preOn ? html`<span class="stockline is-pre">Под заказ</span>` : html`<span class="stockline">Нет в наличии</span>`}</p>
+          ${drop ? html`<p class="pricedrop">${icon('tag')}<span>Цена снизилась на <b>${rub(drop.from - m.price)}</b> · было <s>${rub(drop.from)}</s> до ${new Date(drop.at).toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit', timeZone: 'Europe/Moscow' })}</span></p>` : ''}
+          ${isExt || m.dept === 'electronics' ? html`<ul class="trust" aria-label="Условия покупки">
+            ${minDelivery ? html`<li>${icon('truck')}<span>Доставка ${minDelivery.q.price ? html`от ${rub(minDelivery.q.price)}` : 'бесплатно'}${minDelivery.x.eta ? html`, ${minDelivery.x.eta.charAt(0).toLowerCase() + minDelivery.x.eta.slice(1)}` : ''}</span></li>` : ''}
+            <li>${icon('return')}<a href="/delivery#return">Возврат ${trustReturn} ${plural(trustReturn, 'день', 'дня', 'дней')}</a></li>
+            ${trustWarranty ? html`<li>${icon('shield')}<span>Гарантия ${trustWarranty}</span></li>` : ''}
+            <li>${icon('check')}<span>Оригинал, чек и документы</span></li>
+          </ul>` : ''}
           ${m.oldPrice && m.saleTo ? html`<p class="saleinfo">${icon('clock')} Скидка действует до ${m.saleTo.split('-').reverse().join('.')}</p>` : ''}
           <form class="buy__form" action="/cart/add" method="post" data-add-form>
             <input type="hidden" name="back" value="/p/${m.slug}">
@@ -552,10 +662,30 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
               ${favBtn(m, favSlugs(req).includes(m.slug), 'fav fav--lg')}
             </div>
           </form>
+          ${cmp.length ? html`<p class="cmplinks">${icon('sliders')}<span>Сравнить с: ${cmp.map((x, i) => html`${i ? ' · ' : ''}<a href="/compare?a=${encodeURIComponent(m.slug)}&amp;b=${encodeURIComponent(x.model.slug)}" rel="nofollow">${x.line}</a>`)}</span></p>` : ''}
+          ${bundle ? html`<section class="bundle" aria-labelledby="bundle-h"><p class="bundle__h" id="bundle-h"><b>Комплект</b><span class="muted">всё нужное сразу</span></p>
+            <form action="/cart/add-set" method="post" data-bundle>
+              <input type="hidden" name="pid" value="${m.sizes[0].id}" data-price="${m.price}">
+              <ul class="bundle__list">
+                <li class="bundle__it is-main">${m.cover ? html`<img src="${photoUrl(m.cover, 360)}" alt="" width="56" height="56" loading="lazy">` : ''}<span class="bundle__t">${m.model || m.title}</span><b>${rub(m.price)}</b></li>
+                ${bundle.extras.map((x) => html`<li class="bundle__it"><label><input type="checkbox" name="pid" value="${x.sizes[0].id}" data-price="${x.price}" checked>
+                  <img src="${photoUrl(x.cover, 360)}" alt="" width="56" height="56" loading="lazy"><span class="bundle__t">${x.model || x.title}</span><b>${rub(x.price)}</b></label>
+                  <a class="bundle__more" href="/p/${x.slug}" aria-label="Подробнее: ${x.title}">${icon('arrow-right')}</a></li>`)}
+              </ul>
+              <div class="bundle__foot"><span>Итого: <b data-bundle-total>${rub(bundle.total)}</b></span><button class="btn" type="submit">${icon('bag')} Добавить комплект</button></div>
+            </form></section>` : ''}
+          ${watchKind ? html`<${watchKind === 'stock' ? 'div' : 'details'} class="watch${watchKind === 'stock' ? ' watch--stock' : ''}" id="watch" ${watchMsg ? raw('open') : ''}>
+            ${watchKind === 'stock' ? html`<p class="watch__title">${icon('mail')} <b>Сообщить о поступлении</b></p>` : html`<summary>${icon('tag')} Сообщить, когда подешевеет</summary>`}
+            ${watchMsg ? html`<p class="watch__msg${watchMsg.ok ? ' is-ok' : ''}" role="status">${watchMsg.text}</p>` : ''}
+            <form class="watch__form" action="/watch" method="post" data-watch-form>
+              <input type="hidden" name="slug" value="${m.slug}"><input type="hidden" name="kind" value="${watchKind}">
+              ${watchTg ? html`<button class="btn btn--ghost btn--block" type="submit" name="via" value="tg">${icon('send')} Сообщить в Telegram</button>`
+                : html`<div class="watch__row"><input type="email" name="email" required maxlength="200" placeholder="Ваша почта" autocomplete="email" value="${(cust && cust.email) || ''}" aria-label="Почта для уведомления"><button class="btn" type="submit">Сообщить</button></div>`}
+              <p class="muted watch__note">${watchKind === 'stock' ? 'Напишем один раз, когда товар появится.' : html`Напишем один раз, когда цена станет ниже ${rub(m.price)}.`}</p>
+            </form></${watchKind === 'stock' ? 'div' : 'details'}>` : ''}
           <ul class="perks">
-            <li>${icon('truck')}<span><b>Доставка</b> от ${rub(minDelivery ? minDelivery.q.price : 0)}${ctx.freeFrom ? html`, бесплатно от ${rub(ctx.freeFrom)}` : ''}</span></li>
-            ${isExt ? html`<li>${icon('box')}<span><b>Поставка партнёра</b>: менеджер подтвердит наличие и срок</span></li>
-            <li>${icon('shield')}<span><b>Оригинал</b>, чек и документы при получении</span></li>` : html`<li>${icon('store')}<span><b>Самовывоз</b> и примерка в магазине</span></li>
+            ${isExt ? html`<li>${icon('box')}<span><b>Поставка партнёра</b>: менеджер подтвердит наличие и срок${ctx.freeFrom ? html`. Доставка бесплатно от ${rub(ctx.freeFrom)}` : ''}</span></li>` : html`<li>${icon('truck')}<span><b>Доставка</b> от ${rub(minDelivery ? minDelivery.q.price : 0)}${ctx.freeFrom ? html`, бесплатно от ${rub(ctx.freeFrom)}` : ''}</span></li>
+            <li>${icon('store')}<span><b>Самовывоз</b> и примерка в магазине</span></li>
             <li>${icon('shield')}<span><b>Оригинал</b>, проверяем каждую пару</span></li>`}
           </ul>
           <details class="acc" ${descr ? raw('open') : ''}><summary>Описание</summary><div class="acc__body">${descr ? descr.split(/\n{2,}/).map((p) => html`<p>${p}</p>`) : html`<p>${m.fullName}.${m.own ? (m.own.article ? ` Артикул: ${m.own.article}.` : '') : ` Артикул: ${m.key}.`}</p>`}</div></details>
@@ -566,6 +696,14 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
           <p class="muted buy__sku">${isExt ? `Поставщик: ${(partner.get && partner.get(m.ext.source) ? partner.get(m.ext.source).name : 'Sergeev Electronics')}` : m.own ? (m.own.article ? html`Артикул: ${m.own.article}` : '') : html`Артикул: ${m.key}`}</p>
         </div>
       </div>
+      ${accs ? html`<section class="block block--tight accs" aria-labelledby="accs-h"><div class="block__head"><div><p class="eyebrow">С этим покупают</p><h2 id="accs-h">Аксессуары для ${accs.line}</h2></div></div>
+        ${accs.kinds.length ? html`<div class="accs__kinds">${accs.kinds.map(([k, n]) => html`<a class="accs__kind" href="/catalog?${qs({ dept: 'elektronika', type: 'Аксессуары', for: accs.line, acc: k })}">${k} <small>${n}</small></a>`)}</div>` : ''}
+        <ul class="accs__list">${accs.items.map((x) => html`<li class="atile">
+          <a class="atile__a" href="/p/${x.slug}">${x.cover ? html`<img src="${photoUrl(x.cover, 360)}" alt="" width="120" height="120" loading="lazy" decoding="async">` : html`<span class="atile__noimg"></span>`}
+            <span class="atile__t">${x.model || x.title}</span></a>
+          <div class="atile__foot"><b class="atile__p">${rub(x.price)}</b>
+            <form action="/cart/add" method="post" data-quick-add><input type="hidden" name="pid" value="${x.sizes[0].id}"><input type="hidden" name="back" value="/p/${m.slug}">
+              <button class="atile__add" type="submit" aria-label="Добавить в корзину: ${x.title}">${icon('bag')}<span>В корзину</span></button></form></div></li>`)}</ul></section>` : ''}
       ${related.length ? html`<section class="block block--tight"><div class="block__head"><div><p class="eyebrow">Вам может понравиться</p><h2>Похожие модели</h2></div></div>
         <div class="grid">${related.map((x) => card(x))}</div></section>` : ''}
     </section>`;

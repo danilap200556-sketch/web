@@ -205,6 +205,73 @@
     });
   }
 
+  /* ---------- Сравнение: выбор другой модели сразу открывает новое сравнение ---------- */
+  $$('select[data-autosubmit]').forEach((s) => s.addEventListener('change', () => s.form.submit()));
+
+  /* ---------- Комплект в карточке смартфона: итог пересчитывается по галочкам, всё кладётся в корзину одним запросом ---------- */
+  $$('[data-bundle]').forEach((f) => {
+    const total = $('[data-bundle-total]', f);
+    const fmt = (n) => new Intl.NumberFormat('ru-RU').format(Math.round(n)) + ' ₽';
+    const recount = () => {
+      const sum = $$('input[name="pid"]', f).filter((i) => i.type === 'hidden' || i.checked).reduce((a, i) => a + Number(i.dataset.price || 0), 0);
+      if (total) total.textContent = fmt(sum);
+    };
+    $$('input[type="checkbox"]', f).forEach((i) => i.addEventListener('change', recount));
+    f.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = $('button[type="submit"]', f);
+      btn.disabled = true;
+      try {
+        const r = await fetch('/cart/add-set', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-fetch': '1', accept: 'application/json' }, body: new URLSearchParams(new FormData(f)) });
+        const data = await r.json();
+        if (typeof data.count === 'number') setCount(data.count);
+        const n = el('div');
+        if (!data.ok) { n.appendChild(el('b', null, data.error || 'Не получилось добавить')); showToast(n, true); return; }
+        n.append(el('p', 'eyebrow', 'Комплект в корзине'), el('b', null, 'Добавлено товаров: ' + data.added + (data.skipped ? ' (остальное уже в корзине или закончилось)' : '')));
+        const go = el('a', 'btn btn--sm', 'Корзина'); go.href = '/cart';
+        const act = el('div', 'toast__actions'); act.append(go); n.append(act);
+        showToast(n);
+      } catch (err) { f.submit(); } finally { btn.disabled = false; }
+    });
+  });
+
+  /* ---------- Подписка «Сообщить, когда подешевеет / о поступлении»: ответ прямо в карточке ---------- */
+  $$('[data-watch-form]').forEach((f) => f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('button', f);
+    const body = new URLSearchParams(new FormData(f));
+    if (e.submitter && e.submitter.name) body.set(e.submitter.name, e.submitter.value);
+    btn.disabled = true;
+    try {
+      const r = await fetch('/watch', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-fetch': '1', accept: 'application/json' }, body });
+      const data = await r.json();
+      let msg = $('.watch__msg', f.parentNode);
+      if (!msg) { msg = el('p', 'watch__msg'); msg.setAttribute('role', 'status'); f.parentNode.insertBefore(msg, f); }
+      msg.textContent = data.text || '';
+      msg.classList.toggle('is-ok', Boolean(data.ok));
+      if (data.ok) f.hidden = true;
+    } catch (err) { f.submit(); } finally { btn.disabled = false; }
+  }));
+
+  /* ---------- «В корзину» на плитках аксессуаров в карточке смартфона: без перехода со страницы ---------- */
+  $$('[data-quick-add]').forEach((f) => f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = $('button', f);
+    btn.disabled = true;
+    try {
+      const r = await fetch('/cart/add', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded', 'x-fetch': '1', accept: 'application/json' }, body: new URLSearchParams({ pid: $('input[name="pid"]', f).value }) });
+      const data = await r.json();
+      if (typeof data.count === 'number') setCount(data.count);
+      if (!data.ok) { const n = el('div'); n.appendChild(el('b', null, data.error || 'Не получилось добавить')); showToast(n, true); return; }
+      btn.classList.add('is-done');
+      const label = $('span', btn); if (label) label.textContent = 'В корзине';
+      const n = el('div'); n.append(el('p', 'eyebrow', 'Добавлено в корзину'), el('b', null, data.item.title));
+      const go = el('a', 'btn btn--sm', 'Корзина'); go.href = '/cart';
+      const act = el('div', 'toast__actions'); act.append(go); n.append(act);
+      showToast(n);
+    } catch (err) { f.submit(); } finally { btn.disabled = false; }
+  }));
+
   /* ---------- Фильтр «Размер» в каталоге: EU / US / RU / см, как на карточке (выбор общий, запоминается) ---------- */
   $$('[data-sizesys-scope]').forEach((scope) => {
     const btns = $$('[data-size-sys]', scope);

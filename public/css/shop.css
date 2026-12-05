@@ -306,6 +306,96 @@ select:focus, .field input:focus, .field textarea:focus { border-color: var(--in
 .buy__title { font-size: clamp(30px, 3.6vw, 46px); margin-bottom: 6px; text-wrap: balance; }
 .buy__color { font-size: 18px; color: var(--ink-2); margin-bottom: 18px; }
 /* Выбор памяти, цвета, SIM в карточке электроники: кнопки - ссылки на соседние товары той же модели, с ценой */
+/* «С этим покупают»: аксессуары к модели в карточке смартфона - лента плиток с кнопкой «В корзину» */
+.buy__fits { margin: -8px 0 18px; font-size: 14px; color: var(--ink-2); }
+.buy__fits a { text-decoration: underline; text-underline-offset: 3px; }
+.accs__kinds { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
+.accs__kind { padding: 7px 14px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 7%, transparent); font-weight: 600; font-size: 14px; }
+.accs__kind:hover { background: var(--ink); color: #fff; }
+.accs__kind small { color: var(--muted); margin-left: 4px; }
+.accs__kind:hover small { color: inherit; }
+.accs__list { list-style: none; margin: 0; padding: 0 0 6px; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(170px, 1fr); gap: 12px; overflow-x: auto; scroll-snap-type: x mandatory; }
+.atile { scroll-snap-align: start; display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); min-width: 0; }
+.atile__a { display: grid; gap: 8px; }
+.atile__a img, .atile__noimg { width: 100%; aspect-ratio: 1; object-fit: contain; border-radius: 10px; background: #fff; display: block; }
+.atile__t { font-size: 13.5px; line-height: 1.3; font-weight: 550; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.atile__foot { margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.atile__p { font-variant-numeric: tabular-nums; }
+.atile__add { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--ink); color: #fff; font-weight: 650; font-size: 13px; cursor: pointer; }
+.atile__add:hover { background: var(--accent); }
+.atile__add svg { width: 16px; height: 16px; }
+.atile__add.is-done { background: var(--good); }
+@media (max-width: 560px) { .accs__list { grid-auto-columns: 46%; } .atile__add span { display: none; } .accs__kinds { flex-wrap: nowrap; overflow-x: auto; } .accs__kind { white-space: nowrap; } }
+@media (min-width: 1100px) { .accs__list { grid-auto-columns: calc((100% - 36px) / 4); } }
+/* Строки доверия под ценой электроники: доставка, возврат, гарантия, оригинал */
+.trust { list-style: none; margin: -6px 0 20px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13.5px; color: var(--ink-2); }
+.trust li { display: inline-flex; align-items: center; gap: 6px; }
+.trust svg { width: 16px; height: 16px; flex: none; color: var(--good); }
+.trust a { text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+/* «Цена снизилась» и подписки на снижение цены / поступление */
+.pricedrop { display: flex; align-items: center; gap: 8px; margin: -8px 0 14px; font-size: 14px; color: var(--good); }
+.pricedrop svg { width: 16px; height: 16px; flex: none; }
+.pricedrop s { color: var(--muted); }
+.watch { margin: 14px 0 0; border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; background: var(--surface); }
+.watch summary { cursor: pointer; display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14.5px; list-style: none; }
+.watch summary::-webkit-details-marker { display: none; }
+.watch summary svg, .watch__title svg { width: 18px; height: 18px; }
+.watch__title { display: flex; align-items: center; gap: 8px; margin: 0 0 10px; }
+.watch--stock { border-color: var(--ink); }
+.watch__form { margin-top: 10px; display: grid; gap: 8px; }
+.watch__row { display: flex; gap: 8px; }
+.watch__row .btn { flex: none; padding: 0 16px; }
+.watch__row input { flex: 1 1 0; width: 0; min-width: 0; height: 46px; padding: 0 14px; border-radius: 12px; border: 1.5px solid var(--line); background: #fff; font: inherit; }
+.watch__note { margin: 0; font-size: 12.5px; }
+.watch__msg { margin: 10px 0 0; font-size: 14px; color: var(--bad); }
+.watch__msg.is-ok { color: var(--good); }
+/* Комплект: смартфон + стекло + чехол одной кнопкой */
+.bundle { margin: 16px 0 0; border: 1px solid var(--line); border-radius: 16px; padding: 14px; background: var(--surface); }
+.bundle__h { display: flex; gap: 8px; align-items: baseline; margin: 0 0 10px; }
+.bundle__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.bundle__it { display: flex; align-items: center; gap: 10px; }
+.bundle__it label { flex: 1; display: flex; align-items: center; gap: 10px; cursor: pointer; min-width: 0; }
+.bundle__it img { width: 56px; height: 56px; object-fit: contain; border-radius: 10px; background: #fff; flex: none; }
+.bundle__it.is-main { padding-left: 26px; }
+.bundle__it input { width: 16px; height: 16px; accent-color: var(--ink); flex: none; }
+.bundle__t { flex: 1; min-width: 0; font-size: 13.5px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.bundle__it b { font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.bundle__it label:has(input:not(:checked)) { opacity: .5; }
+.bundle__more { color: var(--muted); display: grid; place-items: center; width: 28px; height: 28px; }
+.bundle__more svg { width: 16px; height: 16px; }
+.bundle__foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.bundle__foot b { font-size: 18px; font-variant-numeric: tabular-nums; }
+/* Сравнение двух моделей */
+.cmplinks { display: flex; gap: 8px; align-items: center; margin: 14px 0 0; font-size: 14px; color: var(--ink-2); }
+.cmplinks svg { width: 16px; height: 16px; flex: none; }
+.cmplinks a { font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+.cmp__h { font-size: clamp(24px, 3.4vw, 40px); margin: 8px 0 22px; }
+.cmp__grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.cmp__col { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 14px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.cmp__img { display: block; max-width: 320px; width: 100%; margin: 0 auto; }
+.cmp__img img { width: 100%; height: auto; aspect-ratio: 1; object-fit: contain; border-radius: 12px; background: #fff; }
+.cmp__t { font-size: 16px; line-height: 1.3; margin: 6px 0 0; }
+.cmp__p { font-size: 20px; font-weight: 750; margin: 0; display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+.cmp__swap label { display: grid; gap: 4px; font-size: 13px; }
+.cmp__swap select { height: 40px; border-radius: 10px; border: 1.5px solid var(--line); padding: 0 10px; font: inherit; background: #fff; }
+.cmp__table { width: 100%; border-collapse: collapse; margin: 22px 0 10px; font-size: 14.5px; table-layout: fixed; }
+.cmp__table th { text-align: left; font-weight: 600; color: var(--muted); width: 26%; padding: 10px 8px; vertical-align: top; }
+.cmp__table td { padding: 10px 8px; vertical-align: top; overflow-wrap: anywhere; }
+.cmp__table tr { border-top: 1px solid var(--line); }
+.cmp__table tr.is-diff td { font-weight: 650; }
+.cmp__table tr.is-diff { background: color-mix(in srgb, var(--accent-soft) 45%, transparent); }
+@media (max-width: 560px) { .cmp__table th { width: 30%; font-size: 12.5px; } .cmp__table { font-size: 13px; } .cmp__grid { gap: 8px; } .cmp__col { padding: 10px; } .cmp__p { font-size: 16px; } }
+/* Плитки моделей вверху раздела электроники */
+.ltiles { margin: 0 0 18px; }
+.ltiles__list { list-style: none; margin: 0; padding: 2px 2px 8px; display: grid; grid-auto-flow: column; grid-auto-columns: 132px; gap: 10px; overflow-x: auto; scroll-snap-type: x proximity; }
+.ltile { scroll-snap-align: start; display: grid; justify-items: center; gap: 4px; padding: 10px 8px 12px; border-radius: 16px; background: var(--surface); border: 1.5px solid var(--line); text-align: center; height: 100%; transition: border-color .15s; }
+.ltile:hover { border-color: var(--ink); }
+.ltile.is-active { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.ltile__img { width: 84px; height: 84px; display: grid; place-items: center; }
+.ltile__img img { width: 84px; height: 84px; object-fit: contain; border-radius: 10px; background: #fff; }
+.ltile__t { font-size: 13.5px; line-height: 1.25; }
+.ltile__p { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+@media (max-width: 560px) { .ltiles__list { grid-auto-columns: 112px; } .ltile__img, .ltile__img img { width: 72px; height: 72px; } }
 .vsel { display: grid; gap: 14px; margin: 0 0 20px; }
 .vsel__head { display: flex; gap: 8px; align-items: baseline; margin: 0 0 8px; font-size: 14px; }
 .vsel__opts { display: flex; flex-wrap: wrap; gap: 8px; }

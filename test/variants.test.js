@@ -67,6 +67,35 @@ test.describe('выбор памяти, цвета и SIM в карточке', 
     assert.deepEqual(opts(rows, 'storage').map((o) => o.value), ['256 ГБ', '512 ГБ']);
   });
 
+  test('сравнение: «Сравнить с iPhone 17 Pro Max» в карточке; страница сравнения выделяет отличия', async () => {
+    const m = model(/17 Pro 256 ГБ .*Deep Blue.*SIM\+eSIM/);
+    const cmp = cat().compareWith(m);
+    assert.deepEqual(cmp.map((x) => x.line), ['iPhone 17 Pro Max']);
+    assert.match(cmp[0].model.title, /Pro Max 256/, 'та же память');
+    const page = (await c.get(`/p/${m.slug}`)).text;
+    assert.match(page, /Сравнить с: <a href="\/compare\?a=/);
+    const r = await c.get(`/compare?a=${m.slug}&b=${cmp[0].model.slug}`);
+    assert.equal(r.status, 200);
+    assert.match(r.text, /iPhone 17 Pro или iPhone 17 Pro Max\?/);
+    assert.match(r.text, /<tr class="is-diff"><th>Модель<\/th>/);
+    assert.match(r.text, /<tr class=""><th>Память<\/th><td>256 ГБ<\/td><td>256 ГБ<\/td>/);
+    assert.match(r.text, /256 ГБ · 512 ГБ · 1 ТБ/, 'варианты памяти модели');
+    assert.match(r.text, /noindex/);
+    assert.equal((await c.get('/compare?a=nope&b=nope')).status, 404);
+  });
+
+  test('плитки моделей вверху раздела: модели с ценой «от», выбор плитки - фильтр по модели', async () => {
+    const r = cat().search({ dept: 'elektronika', type: 'Смартфоны' });
+    assert.deepEqual(r.tiles.map((t) => [t.line, t.count, t.from]), [['iPhone 17 Pro', 5, 105990], ['Galaxy S25 Ultra', 3, 70990], ['iPhone 17 Pro Max', 1, 125990]]);
+    let page = (await c.get('/catalog?dept=elektronika&type=%D0%A1%D0%BC%D0%B0%D1%80%D1%82%D1%84%D0%BE%D0%BD%D1%8B')).text;
+    assert.match(page, /class="ltiles"/);
+    assert.match(page, /model=iPhone\+17\+Pro\+Max"/);
+    page = (await c.get('/catalog?dept=elektronika&type=%D0%A1%D0%BC%D0%B0%D1%80%D1%82%D1%84%D0%BE%D0%BD%D1%8B&model=iPhone+17+Pro&mem=512+%D0%93%D0%91')).text;
+    assert.match(page, /class="ltile is-active"/);
+    assert.equal(cat().search({ dept: 'elektronika', type: 'Смартфоны', model: 'iPhone 17 Pro', mem: '512 ГБ' }).tiles.length, 3, 'выбор модели и памяти не прячет другие плитки');
+    assert.deepEqual(cat().search({ dept: 'elektronika' }).tiles, [], 'без категории или бренда плиток нет');
+  });
+
   test('в карточке на сайте: кнопки-ссылки с ценой, у единственного варианта рядов нет', async () => {
     const m = model(/17 Pro 256 ГБ .*Deep Blue.*SIM\+eSIM/);
     const page = (await c.get(`/p/${m.slug}`)).text;

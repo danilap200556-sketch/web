@@ -271,6 +271,27 @@ function compatOf(s) {
   if (!(t.length >= 2 && /[a-zа-я0-9]/.test(t))) return '';
   return t.replace(/(^|\s)([a-z])/g, (x, sp, ch) => sp + ch.toUpperCase()).replace(/\bGopro\b/g, 'GoPro').replace(/\bPs(\d)\b/g, 'PS$1').replace(/\bXbox\b/g, 'Xbox');
 }
+// Все устройства, к которым подходит аксессуар: «для iPhone 17 Pro/17 Pro Max» -> [iPhone 17 Pro, iPhone 17 Pro Max],
+// «для Galaxy S25, S25+» -> [Galaxy S25, Galaxy S25 Plus], «для Apple Watch 42 мм» -> [Apple Watch], «для iPhone» -> [iPhone]
+function compatList(s) {
+  const m = /(?:^|\s)(?:для|на)\s+(.+)/.exec(s);
+  if (!m) return [];
+  const parts = m[1].split(/[(|]/)[0].split(/\s*(?:\/|,|\s(?:и|или)\s)\s*/).map((p) => p.trim()).filter(Boolean).slice(0, 6);
+  const out = [];
+  let prefix = '';
+  for (let i = 0; i < parts.length; i++) {
+    let p = parts[i];
+    if (i && prefix && !detectFamily(` ${p} `) && /\d/.test(p)) p = `${prefix} ${p}`;   // «17 Pro Max» после «iPhone 17 Pro»
+    let one = /(?<![a-z])watch(?![a-z])/.test(p) && !/galaxy/.test(p) ? 'Apple Watch' : compatOf(` для ${p} `);
+    if (!one) { if (out.length) break; continue; }
+    if (i && !detectFamily(` ${p} `) && !/watch/.test(p)) break;   // «для iPhone 17 Pro и стилуса» - дальше не устройство
+    if (!out.includes(one)) out.push(one);
+    const pre = /^(.*?)\s*\S*\d/.exec(p.replace(/^(?:apple|samsung)\s+/, ''));
+    prefix = pre ? pre[1] : '';
+  }
+  return out;
+}
+
 // Вид устройства по линейке в названии (phone, tablet, watch, mac, other) - чтобы «Samsung Galaxy S26 …» без слова «смартфон» попал в «Смартфоны»
 const kindOfTitle = (title) => { const f = detectFamily(clean(title).toLowerCase()); return f ? f.kind : ''; };
 
@@ -285,7 +306,12 @@ function parseSpecs({ title, type = '' } = {}) {
   const kind = fam ? fam.kind : 'other';
   if (fam) { put('family', fam.family); put('line', fam.line); }
   // У аксессуара - вид (стёкла, чехлы, зарядки…) и устройство, для которого он
-  if (accessory) { put('acc', accessoryKind(s)); put('for', compatOf(s)); }
+  if (accessory) {
+    put('acc', accessoryKind(s));
+    const fits = compatList(s);
+    put('for', fits[0] || compatOf(s));
+    if (fits.length > 1) out.fits = fits;   // подходит к нескольким устройствам: фильтр «Для устройства» и подборка в карточке смартфона
+  }
   const mem = memory(s, kind, fam ? fam.family : '');
   put('storage', mem.storage);
   put('ram', mem.ram);
@@ -300,4 +326,4 @@ function parseSpecs({ title, type = '' } = {}) {
   return out;
 }
 
-module.exports = { parseSpecs, kindOfTitle, accessoryKind, compatOf, SPEC_FACETS, SPEC_PARAMS, CHILD_PARAMS, byStorage, numOf };
+module.exports = { parseSpecs, kindOfTitle, accessoryKind, compatOf, compatList, SPEC_FACETS, SPEC_PARAMS, CHILD_PARAMS, byStorage, numOf };

@@ -6,6 +6,9 @@ const { buildModels, DEPARTMENTS } = require('./model');
 const { buildExtModels, SITE_PHOTO_BASE } = require('./ext');
 const { loadOwn, buildOwnModels } = require('./own');
 const { parseSpecs, kindOfTitle, SPEC_FACETS, SPEC_PARAMS, numOf } = require('./specs');
+const { memo } = require('./util');
+// Характеристики из названия («тип\nназвание» -> specs): запоминаются, пересборка каталога каждые 30 секунд их не пересчитывает. Объект общий - не менять.
+const specsMemo = memo((k) => { const i = k.indexOf('\n'); return Object.freeze(parseSpecs({ title: k.slice(i + 1), type: k.slice(0, i) })); });
 const KIND_TYPE = { phone: 'Смартфоны', tablet: 'Планшеты', watch: 'Часы и браслеты', mac: 'Компьютеры и ноутбуки' };
 const { preorderable, preSize } = require('./sizegrid');
 const { modelLine } = require('./modelline');
@@ -238,7 +241,7 @@ class Catalog {
       m.hidden = !!m.hideReason;
       // Электроника без понятной категории по названию и разделу поставщика: категория по линейке («Galaxy S26» - смартфон, «Mac mini» - компьютер)
       if (m.dept === 'electronics' && m.type === 'Другая электроника') m.type = KIND_TYPE[kindOfTitle(m.fullName || m.title)] || m.type;
-      m.specs = m.dept === 'electronics' ? parseSpecs({ title: m.fullName || m.title, type: m.type }) : {};
+      m.specs = m.dept === 'electronics' ? specsMemo(`${m.type}\n${m.fullName || m.title}`) : {};
       // Jordan - отдельный бренд: всё из Nike со словом «Jordan» в названии (Air Jordan 1, Jordan 4, одежда Jordan)
       if (!m.ext && /^nike$/i.test(m.brand || '') && /\bjordan\b/i.test(`${m.model || ''} ${m.fullName || m.title || ''}`)) m.brand = 'Jordan';
       // Линейка для фильтра «Модель»: «Nike|Dunk Low» (бренд|линейка)

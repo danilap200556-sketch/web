@@ -28,6 +28,43 @@ test('разные товары не склеиваются: eSIM и SIM+eSIM, P
   assert.ok(!twin('Яндекс Станция Макс Black', 'Яндекс Станция Дуо Макс Black'));
 });
 
+// Настоящие названия из biggeek.ru, hozyaingorbushki.ru, BAZA и Sergeev (декабрь 2026): как магазины пишут один и тот же товар по-разному
+test('реальные названия четырёх магазинов: одинаковые склеиваются', () => {
+  const pairs = [
+    ['Смартфон Apple iPhone 17 Pro 256 ГБ («Насыщенный синий» | Deep Blue) (SIM+eSIM)', 'Телефон Apple iPhone 17 Pro 256GB, Цвет: Глубокий синий (SIM+eSIM)'],
+    ['Смартфон Apple iPhone 17 Pro 256Gb (Deep Blue) Nano SIM + e SIM', 'Смартфон Apple iPhone 17 Pro 256 ГБ («Насыщенный синий» | Deep Blue) (SIM+eSIM)'],
+    ['Смартфон Apple iPhone 17 Pro 1TB (Deep Blue) e SIM', 'Смартфон Apple iPhone 17 Pro 1 ТБ (Deep Blue) (eSIM only)'],
+    ['Телефон Apple iPhone 17 Pro 256GB, eSIM (электронная SIM-карта), Цвет: Космический оранжевый', 'Смартфон Apple iPhone 17 Pro 256 ГБ («Космический оранжевый» | Cosmic Orange) (eSIM)'],
+    ['Телефон Samsung Galaxy S25 Ultra 12/256 ГБ, : бело-серебристый титан (Titanium Whitesilver)', 'Samsung Galaxy S25 Ultra 12 256GB Titanium White Silver (Snapdragon)'],
+    ['Телефон Samsung Galaxy S25 Ultra 12/256 ГБ, : угольно-черный титан (Titanium Jetblack)', 'Смартфон Samsung Galaxy S25 Ultra, 12 ГБ + 256 ГБ («Угольно-чёрный титан» | Titanium Jetblack) (Snapdragon)'],
+    ['Телефон Samsung Galaxy S25 Ultra 12/1 (Titanium Jetblack)', 'Samsung Galaxy S25 Ultra 12 1TB Titanium Jetblack'],
+    ['Беспроводные наушники Apple AirPods Pro 3 (Бордовый)', 'Airpods Pro 3 (Бордо)'],
+    ['Беспроводные наушники Apple AirPods Pro 3 (Графитовый)', 'Airpods Pro 3 (Графит)'],
+    ['Беспроводные наушники Apple AirPods Pro 3 (Темно-зеленый)', 'Наушники Apple AirPods Pro 3 Темно зеленый'],
+    ['Беспроводные наушники Apple AirPods Pro 3 (Тиффани)', 'Наушники Apple AirPods Pro 3 Тиффани'],
+  ];
+  for (const [a, b] of pairs) assert.ok(twin(a, b), `${a} = ${b}`);
+});
+
+test('реальные названия: разные товары не склеиваются (цвета по-русски, «фирменные» цвета, левый наушник, чехол)', () => {
+  const pairs = [
+    ['Беспроводные наушники Apple AirPods Pro 3 (Шампань)', 'Беспроводные наушники Apple AirPods Pro 3 (Фуксия)'],
+    ['Airpods Pro 3 (Барби)', 'Беспроводные наушники Apple AirPods Pro 3 (Тиффани)'],
+    ['Беспроводные наушники Apple AirPods Pro 3 (Салатовый)', 'Беспроводные наушники Apple AirPods Pro 3 (Лимон)'],
+    ['Беспроводные наушники Apple AirPods Pro 3 (Зеленый)', 'Беспроводные наушники Apple AirPods Pro 3 (Темно-зеленый)'],
+    ['Беспроводные наушники Apple AirPods Pro 3 (Альпийский зеленый)', 'Беспроводные наушники Apple AirPods Pro 3 (Зеленый)'],
+    ['Беспроводные наушники Apple AirPods Pro 3 (Тиффани)', 'Наушники Apple AirPods Pro 3'],
+    ['Левый наушник Apple AirPods Pro 3 (2025) (OEM)', 'Беспроводные наушники Apple AirPods Pro 3 (2025)'],
+    ['Левый наушник Apple AirPods Pro 3 (2025) (OEM)', 'Правый наушник Apple AirPods Pro 3 (2025) (OEM)'],
+    ['Кейс для Apple AirPods Pro 3', 'Наушники Apple AirPods Pro 3'],
+    ['Телефон Samsung Galaxy S25 Ultra 12/256 ГБ, : угольно-черный титан (Titanium Jetblack)', 'Samsung Galaxy S25 Ultra 12 256GB Titanium Black (Snapdragon)'],
+    ['Телефон Samsung Galaxy S25 Ultra 12/256 ГБ, : бело-серебристый титан (Titanium Whitesilver)', 'Телефон Samsung Galaxy S25 Ultra 12/256 ГБ, : серебристо-голубой титан (Titanium Silverblue)'],
+    ['Телефон Samsung Galaxy S25 Ultra 12/1 (Titanium Jetblack)', 'Телефон Samsung Galaxy S25 Ultra 12/256 ГБ (Titanium Jetblack)'],
+    ['Телефон Apple iPhone 17 Pro 256GB, eSIM (электронная SIM-карта), Цвет: Серебристый', 'Телефон Apple iPhone 17 Pro 256GB, Цвет: Серебристый (SIM+eSIM)'],
+  ];
+  for (const [a, b] of pairs) assert.ok(!twin(a, b), `${a} ≠ ${b}`);
+});
+
 test.describe('склейка в каталоге', () => {
   let shop; let owner; let editor;
   const cat = () => shop.services.catalog;

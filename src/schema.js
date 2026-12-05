@@ -436,6 +436,11 @@ const SCHEMA = [
      error TEXT NOT NULL DEFAULT ''
    )`,
   `CREATE INDEX IF NOT EXISTS watches_open_idx ON webshop.watches (model_key) WHERE notified_at IS NULL`,
+  // Адреса, о которых уже сообщили Яндексу через IndexNow (src/seo.js): каждый отправляется один раз
+  `CREATE TABLE IF NOT EXISTS webshop.seo_sent (
+     url TEXT PRIMARY KEY,
+     sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
 ];
 
 module.exports = { SCHEMA };

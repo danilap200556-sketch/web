@@ -34,6 +34,7 @@ function load(env = process.env) {
     sessionHours: intEnv(env.SESSION_HOURS, 12),
     // Публичный адрес сайта (для sitemap и ссылок в письмах), без слэша на конце.
     publicUrl: (env.PUBLIC_URL || '').replace(/\/+$/, ''),
+    indexnow: env.INDEXNOW ? env.INDEXNOW !== 'off' : prod,   // сообщать Яндексу о новых страницах (нужен PUBLIC_URL)
     // Название магазина по умолчанию; потом меняется в админке («Настройки»).
     shopName: env.SHOP_NAME || 'SOLEHOUSE',
     tz: env.DISPLAY_TZ || 'Europe/Moscow',

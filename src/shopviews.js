@@ -199,8 +199,9 @@ function accountLink(ctx) {
 
 function shopPage(ctx, { title, description = '', canonical = '', og = null, body, bodyClass = '', noindex = false, jsonLd = null }) {
   const s = ctx.settings;
-  const fullTitle = title ? `${title} - ${s.shopName}` : `${s.shopName}: кроссовки, одежда и аксессуары`;
-  const desc = description || `${s.shopName}: оригинальные кроссовки, кеды, ботинки и одежда. Доставка по России, самовывоз, примерка.`;
+  const fullTitle = title ? `${title} - ${s.shopName}` : `${s.shopName}: кроссовки, одежда, аксессуары и электроника`;
+  const desc = description || `${s.shopName}: оригинальные кроссовки, одежда и электроника - смартфоны, наушники, часы. Доставка по России, самовывоз, примерка.`;
+  const seo = s.seo || {};
   const season = SEASONS[ctx.season];
   const tel = String(s.phone || '').replace(/[^+\d]/g, '');
   const tg = telegramUrl(s.telegram);
@@ -224,6 +225,11 @@ function shopPage(ctx, { title, description = '', canonical = '', og = null, bod
   <meta name="description" content="${desc}">
   ${noindex ? html`<meta name="robots" content="noindex, nofollow">` : ''}
   ${canonical ? html`<link rel="canonical" href="${ctx.baseUrl}${canonical}">` : ''}
+  ${seo.yandex ? html`<meta name="yandex-verification" content="${seo.yandex}">` : ''}
+  ${seo.google ? html`<meta name="google-site-verification" content="${seo.google}">` : ''}
+  <meta property="og:type" content="${bodyClass === 'page-pdp' ? 'product' : 'website'}">
+  <meta property="og:locale" content="ru_RU">
+  ${canonical ? html`<meta property="og:url" content="${ctx.baseUrl}${canonical}">` : ''}
   <meta property="og:site_name" content="${s.shopName}">
   <meta property="og:title" content="${fullTitle}">
   <meta property="og:description" content="${desc}">

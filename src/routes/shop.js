@@ -9,6 +9,7 @@ const { socialList, renderText } = require('../site');
 const { guideBlock, guidePage, sizeGuideButton } = require('../sizecharts');
 const { grid, chartForFilter, convert } = require('../sizegrid');
 const { typeRank, TYPE_ICON } = require('../ext');
+const { buildCollections } = require('../homecollections');
 const { parseEu } = require('../sizecharts');
 const { quote, PAY_METHODS } = require('../delivery');
 
@@ -30,6 +31,13 @@ const WATCH_MSG = {
 module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pages, pricewatch, seo }, shopCtx, send) {
   const watchLimiter = new sec.RateLimiter(10, 10 * 60_000);   // подписки с одного адреса: не больше 10 за 10 минут
   // ---------- Главная ----------
+  // Подборки на главной пересобираются, только когда обновился каталог
+  let collCache = { at: -1, list: [] };
+  const collections = () => {
+    if (collCache.at !== catalog.loadedAt) collCache = { at: catalog.loadedAt, list: buildCollections(catalog.models) };
+    return collCache.list;
+  };
+
   app.get('/', shopCtx, async (req, res, next) => {
     try {
     const ctx = req.ctx;
@@ -76,7 +84,11 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
     }
     for (const m of elec) if (elecPicks.length < 4 && !elecPicks.includes(m)) elecPicks.push(m);
     const elecBrands = [...elec.reduce((acc, m) => (m.brand ? acc.set(m.brand, (acc.get(m.brand) || 0) + 1) : acc), new Map())].sort((x, y) => y[1] - x[1]).slice(0, 5).map(([b]) => b);
-    const inStockCount = catalog.models.filter((m) => m.inStock).length;
+    // «Подбор пары» - только обувь: число моделей обуви в наличии и бренды обуви
+    const shoesLive = catalog.models.filter((m) => m.inStock && m.dept === 'shoes');
+    const inStockCount = shoesLive.length;
+    const shoeBrands = [...shoesLive.filter((m) => m.brand).reduce((acc, m) => acc.set(m.brand, (acc.get(m.brand) || 0) + 1), new Map())].sort((a, b) => b[1] - a[1]);
+    const colls = collections();
     const marquee = [...new Set([...brands.map(([b]) => b), ...elecBrands])].slice(0, 16);
     const railHead = (title, link, sub = '') => html`<div class="block__head"><div><h2>${title}</h2>${sub ? html`<p class="block__sub">${sub}</p>` : ''}</div>
       <div class="rail__ctl">${link || ''}<div class="rail__nav"><button type="button" class="rail__btn" data-rail-prev aria-label="Назад">${icon('arrow-right')}</button><button type="button" class="rail__btn" data-rail-next aria-label="Вперёд">${icon('arrow-right')}</button></div></div></div>`;
@@ -227,11 +239,12 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
             <h2>Подбор пары</h2>
             <p>Выберите тип и размер: покажем только то, что есть в вашем размере прямо сейчас.</p>
             <dl class="finder__stats">
-              <div><dt data-count="${inStockCount}">${num(inStockCount)}</dt><dd>моделей в наличии</dd></div>
-              <div><dt>${brands.length}</dt><dd>${plural(brands.length, 'бренд', 'бренда', 'брендов')}</dd></div>
+              <div><dt data-count="${inStockCount}">${num(inStockCount)}</dt><dd>${plural(inStockCount, 'модель', 'модели', 'моделей')} обуви в наличии</dd></div>
+              <div><dt>${shoeBrands.length}</dt><dd>${plural(shoeBrands.length, 'бренд', 'бренда', 'брендов')} обуви</dd></div>
             </dl>
           </div>
           <form class="finder__form" action="/catalog" method="get">
+            <input type="hidden" name="dept" value="${DEPARTMENTS.shoes.slug}" data-finder-input>
             <fieldset class="finder__row">
               <legend>Что ищем</legend>
               <div class="seg">
@@ -248,7 +261,7 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
               <label>Бренд
                 <select name="brand" data-finder-input>
                   <option value="">Любой</option>
-                  ${brands.map(([b, n]) => html`<option value="${b}">${b} (${n})</option>`)}
+                  ${shoeBrands.slice(0, 30).map(([b, n]) => html`<option value="${b}">${b} (${n})</option>`)}
                 </select>
               </label>
               <label>Цена до
@@ -258,7 +271,7 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
                 </select>
               </label>
             </fieldset>
-            <button class="btn btn--lg btn--block" type="submit" data-finder-go>Показать <span data-finder-count>${countLabel(catalog.models.filter((m) => m.inStock && m.type === 'Кроссовки').length)}</span> ${icon('arrow-right')}</button>
+            <button class="btn btn--lg btn--block" type="submit" data-finder-go>Показать <span data-finder-count>${countLabel(shoesLive.filter((m) => m.type === 'Кроссовки').length)}</span> ${icon('arrow-right')}</button>
           </form>
         </div>
       </div>
@@ -282,6 +295,16 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
         </div>
       </div>
     </section>` : ''}
+
+    ${colls.length ? html`<div class="colls" id="collections">
+      <div class="wrap"><div class="block__head colls__head" data-reveal><div><h2>Подборки</h2><p class="block__sub">Популярные модели, одежда и техника - всё в наличии</p></div></div></div>
+      ${colls.map((cl, i) => html`<section class="block block--coll" aria-label="${cl.title}">
+        <div class="wrap" data-rail data-reveal>
+          ${railHead(cl.title, html`<a class="link rail__all" href="${cl.href}">Смотреть все ${icon('arrow-right')}</a>`, cl.sub)}
+          <div class="rail__track">${cl.items.map((m) => card(m, { priority: false }))}</div>
+        </div>
+      </section>`)}
+    </div>` : ''}
 
     ${ctx.settings.electronicsTeaser && !ctx.deptCounts[DEPARTMENTS.electronics.slug] ? html`<section class="block block--tight">
       <div class="wrap">

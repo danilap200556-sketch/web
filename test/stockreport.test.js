@@ -1,0 +1,65 @@
+'use strict';
+// «Склады»: по каждому складу - выложено ли на сайт и почему нет; фильтры, выгрузка в Excel, доступ.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { startShop, adminLogin, addAdmin, addProduct } = require('./helpers');
+const { readXlsx } = require('../src/xlsx');
+
+test.describe('отчёт по складам', () => {
+  let shop; let owner; let manager; let editor;
+  test.before(async () => {
+    shop = await startShop('stockrep');
+    await shop.db.query("INSERT INTO warehouses (name) VALUES ('Шоурум')");
+    await addProduct(shop.db, { sku: 'OK-1_42', name: 'Кроссовки Nike Dunk Low Panda', price: 11990, qty: 2 });
+    await addProduct(shop.db, { sku: 'NOPH-1_42', name: 'Кроссовки adidas Samba OG', price: 12990, qty: 1, photo: false });
+    await addProduct(shop.db, { sku: 'NOPR-1_43', name: 'Кроссовки New Balance 530', price: 0, qty: 1 });
+    await addProduct(shop.db, { sku: 'NONAME-1_40', name: 'NONAME-1_40', price: 9000, qty: 1 });
+    await addProduct(shop.db, { sku: 'OK-1_43 б/к', name: 'Кроссовки Nike Dunk Low Panda', price: 9990, qty: 1 });      // пометка «без коробки»
+    const id = (await addProductRet(shop.db, { sku: 'SHOW-1_44', name: 'Кроссовки Nike Air Force 1', price: 10990, qty: 0 }));
+    await shop.db.query('INSERT INTO stock (product_id, warehouse_id, quantity) VALUES ($1, 2, 3)', [id]);         // только в шоуруме
+    owner = await adminLogin(shop.base, 'owner1', 'owner-pass-123');
+    await addAdmin(shop.db, 'mgs', 'manager'); await addAdmin(shop.db, 'eds', 'editor');
+    manager = await adminLogin(shop.base, 'mgs', 'pass-12345');
+    editor = await adminLogin(shop.base, 'eds', 'pass-12345');
+    shop.services.catalog.invalidate();
+  });
+  test.after(async () => { await shop.stop(); });
+  async function addProductRet(db, p) { await addProduct(db, p); return (await db.query('SELECT id FROM products WHERE sku = $1', [p.sku])).rows[0].id; }
+
+  test('сводка по складам и причины, почему не выложено', async () => {
+    const t = (await owner.c.get('/admin/stock')).text;
+    assert.match(t, /<b>Основной<\/b><\/a><\/td><td>5<\/td><td>6<\/td>/, 'Основной: 5 позиций, 6 пар');
+    assert.match(t, /<b>Шоурум<\/b><\/a><\/td><td>1<\/td><td>3<\/td>/);
+    const row = (sku) => new RegExp(`<code>${sku.replace(/[/]/g, '\\/')}</code>[\\s\\S]*?</tr>`).exec(t)[0];
+    assert.match(row('OK-1_42'), /chip--green">да/);
+    assert.match(row('NOPH-1_42'), /нет фото/);
+    assert.match(row('NOPR-1_43'), /нет цены/);
+    assert.match(row('NONAME-1_40'), /нет названия/);
+    assert.match(row('OK-1_43 б/к'), /размер с пометкой/);
+    assert.match(row('SHOW-1_44'), /chip--green">да/);
+    assert.match(t, /<td>Шоурум<\/td><td><code>SHOW-1_44<\/code>/);
+  });
+
+  test('фильтры: склад и «не выложены»; выгрузка в Excel по тем же условиям', async () => {
+    let t = (await owner.c.get('/admin/stock?wh=2')).text;
+    assert.match(t, /SHOW-1_44/); assert.doesNotMatch(t, /<code>OK-1_42/);
+    t = (await owner.c.get('/admin/stock?issue=notshown')).text;
+    assert.doesNotMatch(t, /<code>OK-1_42</); assert.match(t, /<code>NOPH-1_42</);
+    t = (await owner.c.get('/admin/stock?issue=nophoto')).text;
+    assert.match(t, /<code>NOPH-1_42</); assert.doesNotMatch(t, /<code>NOPR-1_43</);
+    const res = await fetch(`${shop.base}/admin/stock.xlsx?wh=1&issue=notshown`, { headers: { cookie: [...owner.c.jar].map(([k, v]) => `${k}=${v}`).join('; ') } });
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-disposition'), /sklady-sklad1-notshown-/);
+    const rows = readXlsx(Buffer.from(await res.arrayBuffer()));
+    assert.deepEqual(rows[0].slice(0, 4), ['Склад', 'Артикул', 'Модель (код)', 'Размер']);
+    const skus = rows.slice(1).map((r) => r[1]).sort();
+    assert.deepEqual(skus, ['NONAME-1_40', 'NOPH-1_42', 'NOPR-1_43', 'OK-1_43 б/к']);
+    assert.ok(rows.slice(1).every((r) => /^нет: /.test(r[9])));
+  });
+
+  test('доступ: владелец, менеджер и контент-менеджер', async () => {
+    assert.equal((await manager.c.get('/admin/stock')).status, 200);
+    assert.equal((await editor.c.get('/admin/stock')).status, 200);
+    assert.match((await owner.c.get('/admin')).text, /href="\/admin\/stock"/);
+  });
+});

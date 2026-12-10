@@ -2,7 +2,7 @@
 const { hashPassword } = require('./security');
 
 // Первый запуск: способы доставки по умолчанию и владелец админки из ADMIN_USER / ADMIN_PASSWORD
-async function bootstrap({ db, cfg, delivery, carts, writeoff, notifier, partner, bot, autopost, pricebot, pricewatch, seo }) {
+async function bootstrap({ db, cfg, delivery, carts, writeoff, notifier, partner, bot, autopost, pricebot, pricewatch, seo, moysklad }) {
   await delivery.ensureDefaults();
   await writeoff.sync();   // очередь списания: заказы «Собран» встают в неё, отменённые снимаются
   writeoff.start();
@@ -10,6 +10,7 @@ async function bootstrap({ db, cfg, delivery, carts, writeoff, notifier, partner
   if (autopost) autopost.start();   // автовыкладка в Telegram-канал по расписанию (если включена в админке)
   if (pricebot) pricebot.start();   // прайс электроники в Telegram: обновление цен по расписанию (если включено в админке)
   if (pricewatch) pricewatch.start();   // история цен и уведомления покупателей о снижении цены и поступлении
+  if (moysklad) moysklad.start();   // МойСклад: склады и остатки для раздела «Склады» (если задан MOYSKLAD_TOKEN)
   if (seo) seo.start();   // после обновления каталога новые страницы уходят в Яндекс (IndexNow)
   notifier.start();        // отправка уведомлений о заказах (Telegram), если он настроен
   if (cfg.notify.botPolling) bot.start();   // бот принимает сообщения покупателей (вход по коду, команды), если настроен токен

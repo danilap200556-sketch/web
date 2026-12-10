@@ -29,6 +29,7 @@ const { createMedia } = require('./media');
 const { fetchPhoto } = require('./photofetch');
 const { createAutopost } = require('./autopost');
 const { createPricebot } = require('./pricebot');
+const { createMoysklad } = require('./moysklad');
 const { createHeroMedia } = require('./heromedia');
 const { createLogo } = require('./logo');
 const { createPages } = require('./pages');
@@ -74,6 +75,7 @@ function createApp(cfg, db, opts = {}) {
   services.pricebot = createPricebot({ db, cfg, settings, catalog, fetchImpl: opts.fetchImpl, ...(opts.pricebotGapMs !== undefined ? { gapMs: opts.pricebotGapMs } : {}) });   // прайс электроники в Telegram-канале
   services.pricewatch = createPriceWatch({ db, cfg, catalog, mail, bot });   // история цен, «сообщить, когда подешевеет / о поступлении»
   services.seo = createSeo({ db, cfg, catalog, settings, pages, fetchImpl: opts.fetchImpl });   // страницы моделей, карта сайта, IndexNow
+  services.moysklad = createMoysklad({ cfg, fetchImpl: opts.fetchImpl, ...(opts.moyskladGapMs !== undefined ? { gapMs: opts.moyskladGapMs } : {}) });   // МойСклад: склады и остатки для админки
   app.locals.services = services;
 
   // --- Заголовки безопасности. Скрипты и стили - только свои файлы (без inline).
@@ -224,7 +226,7 @@ function createApp(cfg, db, opts = {}) {
     res.status(500).type('text').send('Что-то пошло не так. Попробуйте ещё раз через минуту.');
   });
 
-  app.locals.shutdown = async () => { services.autopost.stop(); services.pricebot.stop(); services.pricewatch.stop(); services.seo.stop(); mediaDisk.stop(); writeoff.stop(); await notifier.stop(); await bot.stop(); await partner.stop(); await tracker.flush(); };
+  app.locals.shutdown = async () => { services.autopost.stop(); services.pricebot.stop(); services.moysklad.stop(); services.pricewatch.stop(); services.seo.stop(); mediaDisk.stop(); writeoff.stop(); await notifier.stop(); await bot.stop(); await partner.stop(); await tracker.flush(); };
   return app;
 }
 

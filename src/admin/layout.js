@@ -12,6 +12,7 @@ const NAV = [
   { key: 'loyalty', href: '/admin/loyalty', icon: 'tag', title: 'Лояльность' },
   { key: 'traffic', href: '/admin/traffic', icon: 'chart', title: 'Посещаемость' },
   { key: 'products', href: '/admin/products', icon: 'grid', title: 'Все товары' },
+  { key: 'stock', href: '/admin/stock', icon: 'box', title: 'Склады' },
   { key: 'showcase', href: '/admin/showcase', icon: 'palette', title: 'Витрина и каталог' },
   { key: 'pages', href: '/admin/pages', icon: 'copy', title: 'Страницы' },
   { key: 'autopost', href: '/admin/autopost', icon: 'send', title: 'Автовыкладка' },

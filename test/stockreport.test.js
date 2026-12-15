@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { startShop, adminLogin, addAdmin, addProduct } = require('./helpers');
-const { readXlsx } = require('../src/xlsx');
+const { readXlsx, writeXlsx } = require('../src/xlsx');
 
 test.describe('отчёт по складам', () => {
   let shop; let owner; let manager; let editor;
@@ -55,6 +55,25 @@ test.describe('отчёт по складам', () => {
     const skus = rows.slice(1).map((r) => r[1]).sort();
     assert.deepEqual(skus, ['NONAME-1_40', 'NOPH-1_42', 'NOPR-1_43', 'OK-1_43 б/к']);
     assert.ok(rows.slice(1).every((r) => /^нет: /.test(r[9])));
+  });
+
+  test('файл «Склады» с исправленными ценами загружается в «Все товары»: только цены, одна цена на модель', async () => {
+    await addProduct(shop.db, { sku: 'NOPR-1_44', name: 'Кроссовки New Balance 530', price: 0, qty: 1 });   // второй размер той же модели
+    shop.services.catalog.invalidate();
+    const cookie = [...owner.c.jar].map(([k, v]) => `${k}=${v}`).join('; ');
+    const res = await fetch(`${shop.base}/admin/stock.xlsx?issue=notshown`, { headers: { cookie } });
+    const rows = readXlsx(Buffer.from(await res.arrayBuffer()));
+    const P = rows[0].indexOf('Цена');
+    for (const r of rows.slice(1)) if (r[1] === 'NOPR-1_43') r[P] = 13490;            // поправили цену только у одного размера
+    const up = await fetch(`${shop.base}/admin/products/import`, { method: 'POST', headers: { cookie, 'content-type': 'application/octet-stream', 'x-csrf-token': owner.csrf, accept: 'application/json' }, body: writeXlsx(rows) });
+    const j = await up.json();
+    assert.equal(up.status, 200, JSON.stringify(j));
+    await shop.services.catalog.ensure();
+    const m = shop.services.catalog.byKey.get('NOPR-1');
+    assert.equal(m.price, 13490, 'новая цена у всей модели');
+    assert.ok(!m.hidden, 'теперь на сайте');
+    assert.equal((await shop.db.query("SELECT COUNT(*)::int AS n FROM webshop.own_products")).rows[0].n, 0, 'своих товаров не создано');
+    assert.ok(JSON.stringify(j).includes('NONAME-1'), 'про модель без названия - понятная ошибка');
   });
 
   test('доступ: владелец, менеджер и контент-менеджер', async () => {

@@ -720,7 +720,7 @@ module.exports = function mount({ db, cfg, auth, render, router, catalog, media,
       const head = (rows[0] || []).map(hname);
       const col = (...names) => head.findIndex((h) => names.includes(h));
       const C = {
-        key: col('код', 'key'), dept: col('раздел', 'отдел'), brand: col('бренд', 'производитель'), name: col('название', 'наименование'), article: col('артикул'),
+        key: col('код', 'key', 'моделькод'), dept: col('раздел', 'отдел'), brand: col('бренд', 'производитель'), name: col('название', 'наименование'), article: col('артикул'),
         price: col('цена'), sale: col('ценасоскидкой', 'скидочнаяцена'), from: col('скидкас'), to: col('скидкапо'),
         sizes: col('размеры', 'размерыиостатки'), qty: col('остаток', 'количество'), photos: col('фото', 'фотографии', 'ссылкинафото'),
       };
@@ -728,10 +728,14 @@ module.exports = function mount({ db, cfg, auth, render, router, catalog, media,
       // Что применять из файла (галочки у формы загрузки; без параметра - всё)
       const only = Object.fromEntries(['prices', 'stock', 'photos', 'create'].map((k) => [k, req.query[k] !== '0']));
       if (!Object.values(only).some(Boolean)) return res.status(400).json({ error: 'Отметьте, что загрузить из файла: цены, остатки, фото или новые товары' });
+      // Файл из раздела «Склады» (колонки «Склад» и «Модель (код)»): строка на размер, «Фото» - «есть/нет», «Остаток» - склада.
+      // Из него берутся только цены; модель с несколькими размерами получает одну цену (см. ниже)
+      const stockFile = head.includes('склад') && head.includes('моделькод');
       const hasPrice = only.prices && [C.price, C.sale, C.from, C.to].some((i) => i >= 0);
-      const hasStock = only.stock && (C.qty >= 0 || C.sizes >= 0);
-      const hasPhotos = only.photos && C.photos >= 0;
-      const canCreate = only.create && C.name >= 0;
+      const hasStock = !stockFile && only.stock && (C.qty >= 0 || C.sizes >= 0);
+      const hasPhotos = !stockFile && only.photos && C.photos >= 0;
+      const canCreate = !stockFile && only.create && C.name >= 0;
+      if (stockFile && !hasPrice) return res.status(400).json({ error: 'Из файла раздела «Склады» загружаются только цены: отметьте «Цены»' });
       if (!hasPrice && !hasStock && !hasPhotos && !canCreate) {
         const want = [only.prices && '«Цена»', only.stock && '«Остаток» или «Размеры»', only.photos && '«Фото»', only.create && '«Название» (новые товары)'].filter(Boolean).join(', ');
         return res.status(400).json({ error: `В таблице нет колонок для того, что отмечено: нужна хотя бы одна из колонок ${want}` });
@@ -754,14 +758,39 @@ module.exports = function mount({ db, cfg, auth, render, router, catalog, media,
       const allModels = [...byKey.values()];
       const wanted = new Set(rows.slice(1).map((r) => cell(r, C.key)).filter(Boolean));
       const prices = hasPrice ? await currentPrices(allModels.filter((m) => wanted.has(m.key))) : new Map();
-      for (const [n, r] of rows.entries()) {
+      // Файл «Склады»: у модели строка на каждый размер. Цена одна на модель: все строки одинаковые - она;
+      // разные - берётся та, что отличается от нынешней (её и поправили); несколько разных новых - ошибка
+      const stockPrice = new Map();
+      const stockDone = new Set();
+      if (stockFile && hasPrice && C.price >= 0) {
+        const vals = new Map();
+        for (const [n, r] of rows.entries()) {
+          const k = n ? cell(r, C.key) : '';
+          if (!k) continue;
+          if (!vals.has(k)) vals.set(k, []);
+          vals.get(k).push({ n: n + 1, v: cell(r, C.price) });
+        }
+        for (const [k, list] of vals) {
+          const uniq = [...new Set(list.map((x) => parsePrice(x.v).value ?? ''))];
+          if (uniq.length <= 1) { stockPrice.set(k, list[0].v); continue; }
+          const cur = (prices.get(k) || {}).price;
+          const changed = uniq.filter((v) => v !== '' && v !== cur);
+          if (changed.length === 1) stockPrice.set(k, String(changed[0]));
+          else stockPrice.set(k, { error: `модель «${k.slice(0, 60)}» (строки ${list.map((x) => x.n).join(', ')}): у размеров разные новые цены - цена на сайте одна на модель, укажите одну` });
+        }
+      }
+      for (let [n, r] of rows.entries()) {
         if (n === 0 || !r.some((x) => String(x ?? '').trim())) continue;
         const line = `строка ${n + 1}`;
         let m = null;
         const key = cell(r, C.key);
         if (key) {
           m = byKey.get(key);
-          if (!m) { errors.push(`${line}: товара с кодом «${key.slice(0, 60)}» нет`); continue; }
+          if (!m) {
+            if (!(stockFile && stockDone.has(key))) errors.push(stockFile ? `${line}: «${key.slice(0, 60)}» - на сайте этой модели нет (нет названия в приложении «Склад»), цену задайте там` : `${line}: товара с кодом «${key.slice(0, 60)}» нет`);
+            if (stockFile) stockDone.add(key);
+            continue;
+          }
         } else {
           const article = cell(r, C.article);
           const found = article && ownByArticle.get(article.toLowerCase());
@@ -803,6 +832,14 @@ module.exports = function mount({ db, cfg, auth, render, router, catalog, media,
             if (links.length) jobs.push({ m: stub, line, refs: links.slice(0, MAX_PHOTOS).map((l) => linkRef(req, l)), items: [], errors: [] });
             continue;
           }
+        }
+        // Файл «Склады»: модель - один раз, с выбранной ценой
+        if (stockFile) {
+          if (stockDone.has(m.key)) continue;
+          stockDone.add(m.key);
+          const sp = stockPrice.get(m.key);
+          if (sp && typeof sp === 'object') { errors.push(sp.error); continue; }
+          if (sp !== undefined && C.price >= 0) r = Object.assign([...r], { [C.price]: sp });
         }
         // Правка существующего товара: цена
         if (hasPrice) {

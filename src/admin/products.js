@@ -13,7 +13,7 @@ const { Zip, ZipPassThrough, unzipSync } = require('fflate');
 const { html } = require('../html');
 const { rub, num, str, clampInt } = require('../util');
 const { OWN_BASE, SITE_PHOTO_BASE } = require('../ext');
-const { DEPARTMENTS } = require('../model');
+const { DEPARTMENTS, splitSku } = require('../model');
 const { photoUrl } = require('../shopviews');
 const { norm } = require('../catalog');
 const { MAX_PHOTOS, preparePhoto, soldMap } = require('../own');
@@ -735,19 +735,47 @@ module.exports = function mount({ db, cfg, auth, render, router, catalog, media,
       const hasStock = !stockFile && only.stock && (C.qty >= 0 || C.sizes >= 0);
       const hasPhotos = !stockFile && only.photos && C.photos >= 0;
       const canCreate = !stockFile && only.create && C.name >= 0;
-      if (stockFile && !hasPrice) return res.status(400).json({ error: 'Из файла раздела «Склады» загружаются только цены: отметьте «Цены»' });
-      if (!hasPrice && !hasStock && !hasPhotos && !canCreate) {
+      if (stockFile && !hasPrice && C.name < 0) return res.status(400).json({ error: 'Из файла раздела «Склады» загружаются цены и названия: отметьте «Цены» или оставьте колонку «Название»' });
+      if (!stockFile && !hasPrice && !hasStock && !hasPhotos && !canCreate) {
         const want = [only.prices && '«Цена»', only.stock && '«Остаток» или «Размеры»', only.photos && '«Фото»', only.create && '«Название» (новые товары)'].filter(Boolean).join(', ');
         return res.status(400).json({ error: `В таблице нет колонок для того, что отмечено: нужна хотя бы одна из колонок ${want}` });
       }
       await catalog.ensure();
-      const byKey = catalog.byKey || new Map();
       const cell = (r, i) => (i >= 0 ? String(r[i] ?? '').trim() : '');
+      // Файл «Склады»: названия для моделей, у которых на складе вместо названия артикул. Сохраняются как названия сайта
+      // (webshop.model_names: приложение «Склад» не меняется), после этого модели появляются в каталоге и им ставятся цены
+      let named = 0;
+      const nameErrors = [];
+      if (stockFile && C.name >= 0) {
+        const want = new Map();
+        for (const [n, r] of rows.entries()) {
+          const key = n ? cell(r, C.key) : '';
+          if (!key || (catalog.byKey && catalog.byKey.has(key)) || want.has(key)) continue;   // уже на сайте: название меняется в приложении «Склад»
+          const name = cell(r, C.name).replace(/\s+/g, ' ');
+          const sku = cell(r, C.article);
+          if (!name || name === sku || name === key) continue;
+          if (name.length < 3 || name.length > 160) { nameErrors.push(`строка ${n + 1}: название от 3 до 160 символов`); continue; }
+          want.set(key, name);
+        }
+        if (want.size) {
+          // только модели, которые есть на складе (по артикулам размеров из файла)
+          const skus = rows.slice(1).map((r) => cell(r, C.article)).filter(Boolean);
+          const real = new Set((await db.query('SELECT sku FROM products WHERE sku = ANY($1)', [skus])).rows.map((x) => splitSku(x.sku).key));
+          for (const [key, name] of want) {
+            if (!real.has(key)) { nameErrors.push(`«${key.slice(0, 60)}»: такой модели нет на складе`); continue; }
+            await db.query(`INSERT INTO webshop.model_names (model_key, name, updated_by, updated_at) VALUES ($1, $2, $3, NOW())
+                            ON CONFLICT (model_key) DO UPDATE SET name = EXCLUDED.name, updated_by = EXCLUDED.updated_by, updated_at = NOW()`, [key, name, who(req)]);
+            named++;
+          }
+          if (named) { catalog.invalidate(); await catalog.ensure(); }
+        }
+      }
+      const byKey = catalog.byKey || new Map();
       const deptOf = (t) => { const h = hname(t); return Object.keys(DEPARTMENTS).find((k) => k === t.trim().toLowerCase() || hname(DEPARTMENTS[k].title) === h) || ''; };
       const ownByArticle = new Map();
       for (const m of catalog.allModels || []) if (m.own && m.own.article) ownByArticle.set(m.own.article.toLowerCase(), m);
 
-      const errors = [];
+      const errors = [...nameErrors];
       const jobs = [];
       let priced = 0;
       let stocked = 0;
@@ -911,6 +939,7 @@ module.exports = function mount({ db, cfg, auth, render, router, catalog, media,
       }
       report(res, [
         `Таблица обработана: строк ${rows.length - 1}.`,
+        ...(stockFile && C.name >= 0 ? [`Названия заданы у моделей без названия: ${named}.`] : []),
         [hasPrice && `Цены изменены: ${priced}.`, hasStock && `Остатки изменены: ${stocked}.`,
           only.create && `Новых товаров: ${created}${foundByArticle ? ` (ещё ${foundByArticle} найдены по артикулу)` : ''}.`, hasPhotos && `Фото обновлены у товаров: ${photoModels}.`].filter(Boolean).join(' '),
         ...(skippedNew ? [`Строки без кода пропущены (${skippedNew}): новые товары не отмечены.`] : []),

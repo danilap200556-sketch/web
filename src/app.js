@@ -30,6 +30,8 @@ const { fetchPhoto } = require('./photofetch');
 const { createAutopost } = require('./autopost');
 const { createPricebot } = require('./pricebot');
 const { createMoysklad } = require('./moysklad');
+const { createPhotoAuto } = require('./photoauto');
+const { fetchPage } = require('./photofetch');
 const { createHeroMedia } = require('./heromedia');
 const { createLogo } = require('./logo');
 const { createPages } = require('./pages');
@@ -76,6 +78,8 @@ function createApp(cfg, db, opts = {}) {
   services.pricewatch = createPriceWatch({ db, cfg, catalog, mail, bot });   // история цен, «сообщить, когда подешевеет / о поступлении»
   services.seo = createSeo({ db, cfg, catalog, settings, pages, fetchImpl: opts.fetchImpl });   // страницы моделей, карта сайта, IndexNow
   services.moysklad = createMoysklad({ cfg, fetchImpl: opts.fetchImpl, ...(opts.moyskladGapMs !== undefined ? { gapMs: opts.moyskladGapMs } : {}) });   // МойСклад: склады и остатки для админки
+  // автоподбор фото для моделей без фото: поиск по артикулу в других магазинах
+  services.photoAuto = createPhotoAuto({ db, cfg, settings, catalog, fetchPage: opts.pageFetch || fetchPage, fetchPhoto: services.photoFetch, ...(opts.photoAutoGapMs !== undefined ? { gapMs: opts.photoAutoGapMs } : {}) });
   app.locals.services = services;
 
   // --- Заголовки безопасности. Скрипты и стили - только свои файлы (без inline).
@@ -226,7 +230,7 @@ function createApp(cfg, db, opts = {}) {
     res.status(500).type('text').send('Что-то пошло не так. Попробуйте ещё раз через минуту.');
   });
 
-  app.locals.shutdown = async () => { services.autopost.stop(); services.pricebot.stop(); services.moysklad.stop(); services.pricewatch.stop(); services.seo.stop(); mediaDisk.stop(); writeoff.stop(); await notifier.stop(); await bot.stop(); await partner.stop(); await tracker.flush(); };
+  app.locals.shutdown = async () => { services.autopost.stop(); services.pricebot.stop(); services.moysklad.stop(); services.photoAuto.stop(); services.pricewatch.stop(); services.seo.stop(); mediaDisk.stop(); writeoff.stop(); await notifier.stop(); await bot.stop(); await partner.stop(); await tracker.flush(); };
   return app;
 }
 

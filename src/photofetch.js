@@ -99,4 +99,27 @@ async function fetchPhoto(url) {
   }
 }
 
-module.exports = { fetchPhoto, PhotoFetchError, isPrivateIp };
+// Страница сайта (HTML) для автоподбора фото: те же проверки адреса, не больше 3 МБ, 20 секунд
+async function fetchPage(url, { userAgent = 'Mozilla/5.0 (compatible; shop-photo-finder)' } = {}) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 20_000);
+  try {
+    let u = new URL(url);
+    for (let hop = 0; hop < 4; hop++) {
+      await checkHost(u);
+      const r = await fetch(u, { redirect: 'manual', signal: ctrl.signal, headers: { 'User-Agent': userAgent, Accept: 'text/html,application/xhtml+xml,*/*;q=0.5', 'Accept-Language': 'ru,en;q=0.8' } });
+      if (r.status >= 300 && r.status < 400 && r.headers.get('location')) { try { await r.body?.cancel(); } catch { /* не нужно */ } u = new URL(r.headers.get('location'), u); continue; }
+      if (!r.ok) { try { await r.body?.cancel(); } catch { /* не читаем */ } return { status: r.status, url: u.toString(), html: '' }; }
+      const parts = []; let size = 0;
+      for await (const chunk of r.body) { size += chunk.length; if (size > 3 * 1024 * 1024) break; parts.push(Buffer.from(chunk)); }
+      return { status: r.status, url: u.toString(), html: Buffer.concat(parts).toString('utf8') };
+    }
+    throw new PhotoFetchError('слишком много переадресаций');
+  } catch (e) {
+    if (e instanceof PhotoFetchError) throw e;
+    if (e.name === 'AbortError' || e.name === 'TimeoutError') throw new PhotoFetchError('сайт не ответил за 20 секунд');
+    throw new PhotoFetchError('не удалось открыть страницу');
+  } finally { clearTimeout(timer); }
+}
+
+module.exports = { fetchPhoto, fetchPage, PhotoFetchError, isPrivateIp };

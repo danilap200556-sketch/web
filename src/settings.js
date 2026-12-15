@@ -70,6 +70,8 @@ function defaults(cfg) {
       charts: '',   // размерная сетка для постов (src/autopost.js, parseCharts); пусто - сетки сайта
       wm: { on: true, size: 15, bottom: 5, opacity: 100 },
     },
+    // Автоподбор фото: магазины для поиска по артикулу («Название | адрес с {article}»), включить/выключить - в админке
+    photoAuto: { enabled: true, sources: require('./photoauto').DEFAULT_SOURCES },
     // Прайс электроники в отдельном Telegram-канале (раздел админки «Прайс электроники», src/pricebot.js):
     // посты с ценами по разделам и закреплённое оглавление с кнопками; times - когда обновлять цены (по Москве)
     pricebot: {

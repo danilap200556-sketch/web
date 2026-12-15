@@ -76,6 +76,8 @@ function load(env = process.env) {
       sections: (env.PARTNER_SECTIONS || '').split(/[\s,;]+/).filter(Boolean),
       delayMs: intEnv(env.PARTNER_DELAY_MS, 3000),
     },
+    // Автоподбор фото для моделей без фото (src/photoauto.js): на боевом сервере включён, PHOTO_AUTO=off выключает
+    photoAuto: { enabled: env.PHOTO_AUTO ? env.PHOTO_AUTO !== 'off' : prod },
     // МойСклад (moysklad.ru): токен для раздела админки «Склады» - что из складов МойСклад выложено на сайт (только чтение)
     moysklad: { token: (env.MOYSKLAD_TOKEN || '').trim(), apiUrl: (env.MOYSKLAD_API_URL || '').trim() },
     // Второй источник электроники: магазин BAZA (bazaplay.ru). Адреса товаров берутся из их sitemap.xml, цены и фото - из карточек.

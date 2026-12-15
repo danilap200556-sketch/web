@@ -731,6 +731,15 @@ module.exports = function mount({ db, cfg, auth, render, router, catalog, media,
       // Файл из раздела «Склады» (колонки «Склад» и «Модель (код)»): строка на размер, «Фото» - «есть/нет», «Остаток» - склада.
       // Из него берутся только цены; модель с несколькими размерами получает одну цену (см. ниже)
       const stockFile = head.includes('склад') && head.includes('моделькод');
+      // Загрузка из раздела «Склады» с выбранным складом: только строки этого склада
+      const onlyWh = stockFile ? String(req.query.wh || '').trim().slice(0, 200) : '';
+      let otherWh = 0;
+      if (onlyWh) {
+        const W = head.indexOf('склад');
+        const keep = rows.slice(1).filter((r) => String(r[W] ?? '').trim() === onlyWh);
+        otherWh = rows.length - 1 - keep.length;
+        rows = [rows[0], ...keep];
+      }
       const hasPrice = only.prices && [C.price, C.sale, C.from, C.to].some((i) => i >= 0);
       const hasStock = !stockFile && only.stock && (C.qty >= 0 || C.sizes >= 0);
       const hasPhotos = !stockFile && only.photos && C.photos >= 0;
@@ -939,6 +948,7 @@ module.exports = function mount({ db, cfg, auth, render, router, catalog, media,
       }
       report(res, [
         `Таблица обработана: строк ${rows.length - 1}.`,
+        ...(onlyWh ? [`Склад «${onlyWh}»: строк этого склада ${rows.length - 1}${otherWh ? `, строки других складов пропущены (${otherWh})` : ''}.`] : []),
         ...(stockFile && C.name >= 0 ? [`Названия заданы у моделей без названия: ${named}.`] : []),
         [hasPrice && `Цены изменены: ${priced}.`, hasStock && `Остатки изменены: ${stocked}.`,
           only.create && `Новых товаров: ${created}${foundByArticle ? ` (ещё ${foundByArticle} найдены по артикулу)` : ''}.`, hasPhotos && `Фото обновлены у товаров: ${photoModels}.`].filter(Boolean).join(' '),

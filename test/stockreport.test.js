@@ -99,6 +99,24 @@ test.describe('отчёт по складам', () => {
     assert.match(/<code>NONAME-1_40<\/code>[\s\S]*?<\/tr>/.exec(t)[0], /chip--green">да/);
   });
 
+  test('загрузка в «Склады» по выбранному складу: применяются только строки этого склада', async () => {
+    const page = (await owner.c.get('/admin/stock?wh=2')).text;
+    assert.match(page, /Загрузить исправленный файл - склад «Шоурум»/);
+    assert.match(page, /action="\/admin\/products\/import\?wh=%D0%A8%D0%BE%D1%83%D1%80%D1%83%D0%BC"/);
+    assert.doesNotMatch((await manager.c.get('/admin/stock')).text, /Загрузить исправленный файл/, 'менеджер загружать не может');
+    const cookie = [...owner.c.jar].map(([k, v]) => `${k}=${v}`).join('; ');
+    const rows = readXlsx(Buffer.from(await (await fetch(`${shop.base}/admin/stock.xlsx`, { headers: { cookie } })).arrayBuffer()));
+    const P = rows[0].indexOf('Цена');
+    for (const r of rows.slice(1)) { if (r[1] === 'SHOW-1_44') r[P] = 15990; if (r[1] === 'OK-1_42') r[P] = 1990; }
+    const up = await fetch(`${shop.base}/admin/products/import?wh=${encodeURIComponent('Шоурум')}&prices=1`, { method: 'POST', headers: { cookie, 'content-type': 'application/octet-stream', 'x-csrf-token': owner.csrf, accept: 'application/json' }, body: writeXlsx(rows) });
+    const j = await up.json();
+    assert.equal(up.status, 200, JSON.stringify(j));
+    assert.match(j.report, /Склад «Шоурум»: строк этого склада 1, строки других складов пропущены/);
+    await shop.services.catalog.ensure();
+    assert.equal(shop.services.catalog.byKey.get('SHOW-1').price, 15990);
+    assert.equal(shop.services.catalog.byKey.get('OK-1').price, 11990, 'другой склад не тронут');
+  });
+
   test('доступ: владелец, менеджер и контент-менеджер', async () => {
     assert.equal((await manager.c.get('/admin/stock')).status, 200);
     assert.equal((await editor.c.get('/admin/stock')).status, 200);

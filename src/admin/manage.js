@@ -473,6 +473,12 @@ module.exports = function mount({ db, auth, render, fmt, router, settings, deliv
         ${st && st.sent ? html`<span class="chip chip--gray">Отправлено в Яндекс: ${st.sent}${st.last ? ` · последний раз ${fmt.dateTime ? fmt.dateTime(st.last) : new Date(st.last).toLocaleString('ru-RU', { timeZone: 'Europe/Moscow' })}` : ''}</span>` : ''}</p>
       ${st && st.error ? html`<p class="flash flash--err" role="alert">Ошибка IndexNow: ${st.error}</p>` : ''}
       ${!site ? html`<p class="muted">Без адреса сайта поисковики получат ссылки с внутренним адресом сервера. Впишите на сервере в файл <code>.env</code> строку <code>PUBLIC_URL=https://ваш-домен.ru</code> и перезапустите сайт.</p>` : ''}
+      <h3>Товарные фиды для рекламы и «Товаров» в поиске</h3>
+      <p class="muted">Файлы со всеми товарами в наличии (цены, фото, размеры) - сайт обновляет их сам. Вставьте адрес туда, где просят «ссылку на фид» или «YML»:</p>
+      <ul class="muted">
+        <li><b>Яндекс</b> (Директ - товарная кампания, «Товары» в поиске Яндекса, Яндекс Бизнес): <code>${site || ''}/feed/yandex.yml</code></li>
+        <li><b>Google Merchant Center</b> (Google Покупки и реклама): <code>${site || ''}/feed/google.xml</code></li>
+      </ul>
       <form method="post" action="/admin/settings/seo" class="mform__grid">${req.adminCsrf}
         <label class="field">Код Яндекс.Вебмастера<input name="yandex" value="${v.yandex || ''}" maxlength="300" placeholder="например 1a2b3c4d5e6f7a8b"></label>
         <label class="field">Код Google Search Console<input name="google" value="${v.google || ''}" maxlength="300" placeholder="например AbCdEf…"></label>

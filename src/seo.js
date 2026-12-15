@@ -7,6 +7,7 @@
 
 const crypto = require('node:crypto');
 const { numOf } = require('./specs');
+const { buildFashion, summarizeFashion } = require('./seofashion');
 
 const TR = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r',
   с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya' };
@@ -98,9 +99,9 @@ function summarize(models) {
 }
 
 // Страницы, которые знает поисковик (для карты сайта и IndexNow)
-function siteUrls({ catalog, landings, infoPages = [] }) {
+function siteUrls({ catalog, landings, fashion, infoPages = [] }) {
   const main = ['/', '/catalog', '/brands', '/contacts', '/delivery', '/razmery', '/catalog?dept=obuv', '/catalog?dept=odezhda', '/catalog?dept=aksessuary', '/catalog?dept=elektronika',
-    ...infoPages.map((p) => `/info/${p.slug}`), ...[...landings.bySlug.values()].map((g) => g.url)];
+    ...infoPages.map((p) => `/info/${p.slug}`), ...[...landings.bySlug.values()].map((g) => g.url), ...(fashion ? [...fashion.bySlug.keys()] : [])];
   const products = (catalog.models || []).map((m) => `/p/${m.slug}`);
   return { main, products };
 }
@@ -117,9 +118,12 @@ const INDEXNOW_BATCH = 10_000;
 const INDEXNOW_EVERY_MS = 30 * 60_000;
 
 function createSeo({ db, cfg, catalog, settings, pages, fetchImpl = globalThis.fetch, log = console }) {
-  let cache = { at: -1, landings: null };
+  let cache = { at: -1, landings: null, fashion: null };
+  const fresh = () => { if (cache.at !== catalog.loadedAt || !cache.landings) cache = { at: catalog.loadedAt, landings: buildLandings(catalog.models || []), fashion: buildFashion(catalog.models || []) }; };
+  // Страницы обуви, одежды и аксессуаров: /obuv/nike-dunk-low, /obuv/nike, /obuv/krossovki (src/seofashion.js)
+  const fashion = () => { fresh(); return cache.fashion; };
   const landings = () => {
-    if (cache.at !== catalog.loadedAt || !cache.landings) cache = { at: catalog.loadedAt, landings: buildLandings(catalog.models || []) };
+    fresh();
     return cache.landings;
   };
 
@@ -144,7 +148,7 @@ function createSeo({ db, cfg, catalog, settings, pages, fetchImpl = globalThis.f
       state.lastAt = Date.now();
       try {
         const key = await indexnowKey();
-        const { main, products } = siteUrls({ catalog, landings: landings(), infoPages: (await pages.all()).filter((p) => p.published && p.body.trim()) });
+        const { main, products } = siteUrls({ catalog, landings: landings(), fashion: fashion(), infoPages: (await pages.all()).filter((p) => p.published && p.body.trim()) });
         const all = [...main, ...products];
         const { rows } = await db.query('SELECT url FROM webshop.seo_sent WHERE url = ANY($1)', [all]);
         const sent = new Set(rows.map((r) => r.url));
@@ -184,7 +188,7 @@ function createSeo({ db, cfg, catalog, settings, pages, fetchImpl = globalThis.f
   async function sitemapParts() {
     if (smCache.at === catalog.loadedAt && smCache.main) return smCache;
     const info = (await pages.all()).filter((p) => p.published && p.body.trim());
-    const { main, products } = siteUrls({ catalog, landings: landings(), infoPages: info });
+    const { main, products } = siteUrls({ catalog, landings: landings(), fashion: fashion(), infoPages: info });
     smCache = { at: catalog.loadedAt, main, products };
     return smCache;
   }
@@ -204,7 +208,7 @@ function createSeo({ db, cfg, catalog, settings, pages, fetchImpl = globalThis.f
     return n >= 1 && (part.length || n === 1) ? urlset(base, part) : null;
   }
 
-  return { landings, summarize, lineName, latinSlug, indexnowKey, pingIndexNow, start, stop, status, sitemapIndex, sitemapPages, sitemapProducts };
+  return { landings, fashion, summarizeFashion, summarize, lineName, latinSlug, indexnowKey, pingIndexNow, start, stop, status, sitemapIndex, sitemapPages, sitemapProducts };
 }
 
 module.exports = { createSeo, buildLandings, summarize, latinSlug, lineName };

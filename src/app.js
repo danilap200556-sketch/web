@@ -208,6 +208,7 @@ function createApp(cfg, db, opts = {}) {
   services.feed.mount(app);
   require('./routes/shop')(app, services, shopCtx, send);
   require('./routes/seo')(app, services, shopCtx, send);
+  require('./routes/seofashion')(app, services, shopCtx, send);   // /obuv/nike-dunk-low, /obuv/nike, /obuv/krossovki
   require('./routes/cart')(app, services, shopCtx, send);
   require('./routes/pay')(app, services);
   require('./routes/account')(app, services, shopCtx, send);

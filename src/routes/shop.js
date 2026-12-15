@@ -653,9 +653,10 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
     const descr = isExt ? await partner.description(m.ext.id) : m.description;
     if (isExt) partner.refreshDetail(m.ext.id).catch(() => {}); // карточка у партнёра подгружается в фоне: фото станут чётче
     // Путь: Главная > Электроника > Смартфоны > iPhone > iPhone 17 Pro (страницы для поисковиков, src/routes/seo.js); у обуви и одежды - разделы каталога
-    const chain = seo && m.dept === 'electronics' ? seo.landings().chain(m) : [];
+    // у обуви, одежды и аксессуаров: Главная > Обувь > Обувь Nike > Nike Dunk Low (src/seofashion.js)
+    const chain = !seo ? [] : m.dept === 'electronics' ? seo.landings().chain(m) : seo.fashion().chain(m);
     const crumbs = [['Главная', '/'], [DEPARTMENTS[m.dept].title, `/catalog?dept=${DEPARTMENTS[m.dept].slug}`],
-      ...(chain.length ? chain.map((g) => [g.kind === 'line' || g.kind === 'family' ? (g.brand && !g.name.toLowerCase().startsWith(g.brand.toLowerCase()) ? `${g.brand} ${g.name}` : g.name) : g.name, g.url])
+      ...(chain.length ? chain.map((g) => [g.dept && g.kind === 'brand' ? `${DEPARTMENTS[g.dept].title} ${g.name}` : g.kind === 'line' || g.kind === 'family' ? (g.brand && !g.name.toLowerCase().startsWith(g.brand.toLowerCase()) ? `${g.brand} ${g.name}` : g.name) : g.name, g.url])
         : m.type ? [[m.type, `/catalog?type=${encodeURIComponent(m.type)}`]] : [])];
     const jsonLd = { '@context': 'https://schema.org', '@graph': [{
       '@type': 'Product', name: m.title, brand: m.brand ? { '@type': 'Brand', name: m.brand } : undefined,
@@ -804,16 +805,20 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
       if (!groups.has(ch)) groups.set(ch, []);
       groups.get(ch).push([b, n]);
     }
+    // Ссылка бренда: его страница для поисковиков (/obuv/nike, /elektronika/apple), иначе каталог с фильтром
+    const F = seo ? seo.fashion() : null;
+    const L = seo ? seo.landings() : null;
+    const brandUrl = (b) => ((F && (F.brand('shoes', b) || F.brand('clothes', b) || F.brand('accessories', b))) || (L && L.brand(b)) || {}).url || `/catalog?brand=${encodeURIComponent(b)}`;
     const body = html`
     <section class="wrap catalog brandspage">
       <nav class="crumbs"><a href="/">Главная</a>${icon('chevron-right')}<span>Бренды</span></nav>
       <div class="catalog__head"><div><h1>Бренды</h1><p class="muted">${all.length} ${plural(all.length, 'бренд', 'бренда', 'брендов')} в наличии</p></div></div>
-      ${top.length ? html`<div class="brandtop">${top.map(([b, n]) => html`<a class="brandtop__item" href="/catalog?brand=${encodeURIComponent(b)}">
+      ${top.length ? html`<div class="brandtop">${top.map(([b, n]) => html`<a class="brandtop__item" href="${brandUrl(b)}">
         ${covers.get(b) ? html`<img src="${photoUrl(covers.get(b), 360)}" alt="" width="360" height="360" loading="lazy">` : ''}
         <b>${b}</b><i>${n} ${plural(n, 'модель', 'модели', 'моделей')}</i></a>`)}</div>` : ''}
       <nav class="abc" aria-label="Буквы">${[...groups.keys()].map((ch) => html`<a href="#b-${ch === '#' ? 'num' : ch}">${ch}</a>`)}</nav>
       <div class="brandlist">${[...groups].map(([ch, list]) => html`<section class="brandlist__g" id="b-${ch === '#' ? 'num' : ch}"><h2>${ch}</h2>
-        <ul>${list.map(([b, n]) => html`<li><a href="/catalog?brand=${encodeURIComponent(b)}">${b}<i>${n}</i></a></li>`)}</ul></section>`)}</div>
+        <ul>${list.map(([b, n]) => html`<li><a href="${brandUrl(b)}">${b}<i>${n}</i></a></li>`)}</ul></section>`)}</div>
     </section>`;
     send(req, res, { title: 'Бренды', body, bodyClass: 'page-plain', canonical: '/brands', description: `Бренды в ${req.ctx.settings.shopName}: ${all.slice(0, 12).map(([b]) => b).join(', ')}.` });
   });

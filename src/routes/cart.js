@@ -7,6 +7,7 @@ const { parcelOf, CarrierError } = require('../carriers');
 const { card } = require('../shopviews');
 const sec = require('../security');
 const cartLib = require('../cart');
+const { ecomItem } = require('../feed');
 const { quote, PAY_METHODS } = require('../delivery');
 const { grid } = require('../sizegrid');
 const { computeDiscount } = require('../loyalty');
@@ -184,6 +185,7 @@ module.exports = function mount(app, { cfg, db, settings, catalog, carts, tracke
         return res.json({
           ok: true, count: priced.count, subtotal: rub(priced.subtotal),
           item: { title: hit.model.title, size: hit.size.size ? `${hit.size.label}${hit.size.preorder ? ' · под заказ' : ''}` : '', price: rub(hit.size.price), img: hit.model.cover ? photoUrl(hit.model.cover, 360) : '' },
+          ecom: { ...ecomItem(hit.model, hit.size.price), quantity: clampInt(req.body.qty, 1, cartLib.MAX_QTY, 1), ...(hit.size.size ? { variant: String(hit.size.label || hit.size.size) } : {}) },
         });
       }
       res.redirect('/cart');
@@ -538,7 +540,7 @@ module.exports = function mount(app, { cfg, db, settings, catalog, carts, tracke
       await carts.clear(token(req));
       res.clearCookie(cartName, cookieOpts());
       setCount(res, 0);
-      res.redirect(303, `/order/${order.number}?t=${order.token}`);
+      res.redirect(303, `/order/${order.number}?t=${order.token}&new=1`);   // new=1 - страница сразу после заказа: Метрика засчитает покупку (один раз)
     } catch (e) { next(e); }
   });
 
@@ -589,7 +591,12 @@ module.exports = function mount(app, { cfg, db, settings, catalog, carts, tracke
           </aside>
         </div>
       </section>`;
-      send(req, res, { title: `Заказ № ${o.number}`, body, bodyClass: 'page-order', noindex: true });
+      // Покупка для Метрики: только сразу после оформления (new=1); повтор при обновлении страницы отсекает сам скрипт по номеру заказа
+      const purchase = req.ctx.metrikaId && req.query.new === '1' ? { purchase: { actionField: { id: String(o.number), revenue: Number(o.total) }, products: o.items.map((i) => {
+        const mm = catalog.byKey && catalog.byKey.get(i.model_key);
+        return { ...(mm ? ecomItem(mm, Number(i.price)) : { id: String(i.model_key || i.title), name: i.title, price: Number(i.price) }), quantity: i.qty, ...(i.size ? { variant: String(i.size) } : {}) };
+      }) } } : null;
+      send(req, res, { title: `Заказ № ${o.number}`, body: purchase ? html`${body}<div hidden data-ecom="${JSON.stringify(purchase)}"></div>` : body, bodyClass: 'page-order', noindex: true });
     } catch (e) { next(e); }
   });
 };

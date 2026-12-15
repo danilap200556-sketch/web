@@ -11,7 +11,7 @@ const { SOCIALS, socialUrl, BADGES, DEFAULT_BADGES, mapFor } = require('../site'
 const KIND = { pickup: 'Самовывоз', courier: 'Курьер', tc: 'Транспортная компания' };
 const money = (v) => { const n = parseFloat(String(v ?? '').replace(',', '.').replace(/\s/g, '')); return Number.isFinite(n) && n >= 0 ? Math.min(n, 1e7) : 0; };
 
-module.exports = function mount({ db, auth, render, fmt, router, settings, delivery, notifier, carriers, cfg, payments, sms, mail, bot, catalog, seo }) {
+module.exports = function mount({ db, auth, render, fmt, router, settings, delivery, notifier, carriers, cfg, payments, sms, mail, bot, catalog, seo, feed }) {
   // ---------- Доставка и оплата ----------
   router.get('/delivery', auth.require('delivery'), async (req, res, next) => {
     try {
@@ -431,6 +431,7 @@ module.exports = function mount({ db, auth, render, fmt, router, settings, deliv
       </section>
       ${footerCard(req, s)}
       ${await seoCard(req, s)}
+      ${await adsCard()}
       <section class="card card--pad"><h2>Откуда берутся товары</h2>
         <p>Модели, цены, фото и остатки сайт читает из общей базы приложения «Склад» (только чтение) и обновляет раз в полминуты. Размеры одной модели склеиваются по артикулу: <code>DD1391-100_42</code> - модель <code>DD1391-100</code>, размер 42. Заказы с сайта держат товар в резерве, пока их не отправили: после отправки списывайте его в приложении.</p>
         <p class="muted">Цены меняются в приложении. Здесь они не правятся.</p></section>
@@ -479,6 +480,27 @@ module.exports = function mount({ db, auth, render, fmt, router, settings, deliv
           ${st && st.on ? html`<button class="btn" type="submit" formaction="/admin/settings/seo/ping">Отправить новые страницы в Яндекс сейчас</button>` : ''}</div>
       </form></section>`;
   }
+  // Реклама: ссылки на товарный фид и цели Метрики. Сами кампании создаются в кабинетах Яндекс Директа и VK Рекламы (docs/reklama.md)
+  const GOALS = [['order', 'Заказ оформлен (главная цель для рекламы)'], ['cart_add', 'Добавил в корзину'], ['checkout', 'Перешёл к оформлению'],
+    ['phone', 'Нажал на телефон'], ['telegram', 'Написал в Telegram'], ['watch', 'Подписался на снижение цены']];
+  async function adsCard() {
+    const site = cfg.publicUrl || '';
+    const base = site || 'https://ваш-домен.ru';
+    const total = feed ? await feed.count().catch(() => 0) : 0;
+    const types = [...new Set((catalog.models || []).filter((m) => m.dept === 'electronics' && m.inStock).map((m) => m.type))].slice(0, 12);
+    const link = (q, label) => html`<li><code>${base}/feed/yandex.yml${q}</code> <span class="muted">${label}</span></li>`;
+    return html`<section class="card card--pad"><h2>Реклама: Яндекс Директ, Товары, VK</h2>
+      <p class="muted">Товарный фид - список всех товаров в наличии с ценой, фото и разделом. Он обновляется сам вместе с каталогом. Вставьте ссылку в Яндекс Директ (Единая перфоманс-кампания или «Товарная кампания» → «Фид»), в Яндекс.Вебмастер (Товары и цены) и в VK Рекламу (Каталоги товаров). Пошаговая инструкция - в файле <code>docs/reklama.md</code>.</p>
+      <p><span class="chip ${total ? 'chip--green' : 'chip--gray'}">Товаров в фиде: ${total}</span>
+        <span class="chip ${cfg.metrikaId ? 'chip--green' : 'chip--gray'}">${cfg.metrikaId ? `Метрика подключена: ${cfg.metrikaId}` : 'Метрика не подключена (YANDEX_METRIKA_ID в .env)'}</span>
+        ${site ? '' : html`<span class="chip chip--gray">Нет адреса сайта (PUBLIC_URL)</span>`}</p>
+      <ul class="plain">${link('', 'все товары')}${link('?dept=elektronika', 'только электроника')}${link('?dept=obuv', 'только обувь')}
+        ${types.map((t) => link(`?dept=elektronika&type=${encodeURIComponent(t)}`, t))}</ul>
+      <h3 class="mform__sub">Цели в Метрике</h3>
+      <p class="muted">В Метрике: Настройки → Цели → Добавить цель → «JavaScript-событие», идентификатор - как в списке. Покупки, корзина и просмотры товаров (электронная коммерция) передаются сами: включите в настройках счётчика «Электронная коммерция», контейнер <code>dataLayer</code>.</p>
+      <ul class="plain">${GOALS.map(([k, t]) => html`<li><code>${k}</code> - ${t}</li>`)}</ul></section>`;
+  }
+
   router.post('/settings/seo', auth.require('settings'), async (req, res, next) => {
     try {
       const s0 = await settings.get();

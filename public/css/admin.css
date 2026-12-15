@@ -469,3 +469,7 @@ a.stat:hover { border-color: var(--line-strong); color: inherit; }
 .dangerzone { margin-top: 16px; }
 .dangerzone summary { cursor: pointer; color: var(--muted, #6b6b70); }
 .mprice__own { margin: 6px 0 0; }
+
+/* Списки ссылок в карточках настроек (реклама: фиды и цели) */
+ul.plain { list-style: none; padding: 0; margin: 6px 0 12px; display: grid; gap: 6px; }
+ul.plain code { word-break: break-all; }

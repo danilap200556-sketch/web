@@ -21,6 +21,7 @@ const { createSms } = require('./sms');
 const { createMail } = require('./mail');
 const { createPriceWatch } = require('./pricewatch');
 const { createSeo } = require('./seo');
+const { createFeed } = require('./feed');
 const { createBot } = require('./tgbot');
 const { createLoyalty } = require('./loyalty');
 const { currentSeason, SEASONS } = require('./seasons');
@@ -73,6 +74,7 @@ function createApp(cfg, db, opts = {}) {
   services.autopost = createAutopost({ db, cfg, settings, catalog, media, fetchImpl: opts.fetchImpl });   // автовыкладка в Telegram-канал   // фото по ссылкам из таблицы «Все товары» (в тестах - поддельное)
   services.pricebot = createPricebot({ db, cfg, settings, catalog, fetchImpl: opts.fetchImpl, ...(opts.pricebotGapMs !== undefined ? { gapMs: opts.pricebotGapMs } : {}) });   // прайс электроники в Telegram-канале
   services.pricewatch = createPriceWatch({ db, cfg, catalog, mail, bot });   // история цен, «сообщить, когда подешевеет / о поступлении»
+  services.feed = createFeed({ catalog, settings, cfg });   // товарный фид для Яндекс Директа, «Товаров» Яндекса и VK Рекламы
   services.seo = createSeo({ db, cfg, catalog, settings, pages, fetchImpl: opts.fetchImpl });   // страницы моделей, карта сайта, IndexNow
   app.locals.services = services;
 
@@ -197,6 +199,7 @@ function createApp(cfg, db, opts = {}) {
   };
   app.locals.send = send;
 
+  services.feed.mount(app);
   require('./routes/shop')(app, services, shopCtx, send);
   require('./routes/seo')(app, services, shopCtx, send);
   require('./routes/cart')(app, services, shopCtx, send);

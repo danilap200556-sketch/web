@@ -18,6 +18,7 @@ const SIZES_QUICK = ['36', '37', '38', '39', '40', '41', '42', '43', '44', '45',
 const { SPEC_FACETS, CHILD_PARAMS } = require('../specs');
 
 const sec = require('../security');
+const { ecomItem } = require('../feed');
 // Ответы на подписку (в карточке после отправки формы без скриптов - по ?watch=код)
 const WATCH_MSG = {
   ok: { ok: true, text: 'Готово: напишем, как только это случится.' },
@@ -762,6 +763,7 @@ module.exports = function mount(app, { catalog, tracker, cfg, media, partner, pa
               <button class="atile__add" type="submit" aria-label="Добавить в корзину: ${x.title}">${icon('bag')}<span>В корзину</span></button></form></div></li>`)}</ul></section>` : ''}
       ${related.length ? html`<section class="block block--tight"><div class="block__head"><div><p class="eyebrow">Вам может понравиться</p><h2>Похожие модели</h2></div></div>
         <div class="grid">${related.map((x) => card(x))}</div></section>` : ''}
+      ${ctx.metrikaId ? html`<div hidden data-ecom="${JSON.stringify({ detail: { products: [ecomItem(m)] } })}"></div>` : ''}
     </section>`;
     send(req, res, { title: m.title + (m.colorway ? ` «${m.colorway}»` : '') + (m.inStock ? ` - купить за ${rub(m.price)}` : ''), body, bodyClass: 'page-pdp', canonical: `/p/${m.slug}`, og: m.cover ? { image: photoUrl(m.cover, 640) } : null, jsonLd,
       description: `${m.fullName}: ${rub(m.price)}${m.inStock ? ', в наличии' : ''}. Оригинал, доставка по России и самовывоз.` });

@@ -189,6 +189,7 @@
         const data = await r.json();
         if (!data.ok) { const n = el('div'); n.appendChild(el('b', null, data.error || 'Не получилось добавить')); showToast(n, true); if (typeof data.count === 'number') setCount(data.count); return; }
         setCount(data.count);
+        if (window.shopTrack && data.ecom) window.shopTrack('add', data.ecom);   // Метрика: товар в корзине (public/js/metrika.js)
         if ($('#minicart')) { document.dispatchEvent(new CustomEvent('cart:changed', { detail: { open: true } })); return; }
         const n = el('div');
         const row = el('div', 'toast__row');
@@ -263,6 +264,7 @@
       const data = await r.json();
       if (typeof data.count === 'number') setCount(data.count);
       if (!data.ok) { const n = el('div'); n.appendChild(el('b', null, data.error || 'Не получилось добавить')); showToast(n, true); return; }
+      if (window.shopTrack && data.ecom) window.shopTrack('add', data.ecom);
       btn.classList.add('is-done');
       const label = $('span', btn); if (label) label.textContent = 'В корзине';
       const n = el('div'); n.append(el('p', 'eyebrow', 'Добавлено в корзину'), el('b', null, data.item.title));

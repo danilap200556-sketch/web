@@ -35,6 +35,10 @@ const kindOf = (m) => (m.own ? 'own' : m.ext ? 'ext' : 'stock');
 const SHOW = { '': 'Показ: любой', visible: 'На сайте', hidden: 'Скрытые', noprice: 'Скрытые: нет цены', nophoto: 'Скрытые: нет фото' };
 const STOCK = { '': 'Остаток: любой', in: 'Остаток: есть', 0: 'Остаток: 0 (нет в наличии)', 1: 'Остаток: 1', '2-5': 'Остаток: 2-5', '6-10': 'Остаток: 6-10', '11+': 'Остаток: 11 и больше' };
 const PHOTO = { '': 'Фото: любые', none: 'Без фото', one: 'Одно фото', many: '2 фото и больше', site: 'Свои фото (загружены здесь)', source: 'Фото склада или партнёра' };
+// Чего не хватает товару: цены, фото (фильтр в главной строке и быстрые кнопки над списком)
+const MISS = { '': 'Всё заполнено и нет', noprice: 'Без цены', nophoto: 'Без фото', both: 'Без цены и без фото', any: 'Без цены или без фото' };
+const noPrice = (m) => !(m.price > 0);
+const noPhoto = (m) => !(m.photos && m.photos.length);
 const SALE = { '': 'Скидка: любая', yes: 'Со скидкой', no: 'Без скидки' };
 const SORT = { '': 'Сначала на сайте, по бренду', price: 'Цена: дешевле', '-price': 'Цена: дороже', qty: 'Остаток: меньше', '-qty': 'Остаток: больше', new: 'Сначала новые' };
 // Части таблицы Excel: код и название есть всегда, остальное - по выбору (выгрузка и загрузка только цен, только остатков...)
@@ -101,6 +105,7 @@ module.exports = function mount({ db, cfg, auth, render, router, catalog, media,
       kind: KINDS[src.kind] ? src.kind : '',
       brand: str(src.brand, 60),
       show: oneOf(SHOW, src.show),
+      miss: oneOf(MISS, src.miss),
       stock: oneOf(STOCK, src.stock),
       qmin: numOrEmpty(src.qmin),
       qmax: numOrEmpty(src.qmax),
@@ -112,6 +117,11 @@ module.exports = function mount({ db, cfg, auth, render, router, catalog, media,
     };
   }
   const moreSet = (f) => Boolean(f.show || f.stock || f.qmin || f.qmax || f.pmin || f.pmax || f.sale || f.photo || f.sort);
+  // Быстрые кнопки «Без цены (N) · Без фото (N)»: числа - по остальным выбранным условиям, нажатие включает, повторное снимает
+  const missBar = (f, c = {}) => {
+    const btn = (k) => html`<a class="btn btn--sm ${f.miss === k ? 'btn--primary' : 'btn--ghost'}" href="/admin/products?${filterQs(f, { miss: f.miss === k ? '' : k })}">${MISS[k]} <b>${num(c[k] || 0)}</b></a>`;
+    return html`<div class="filters pfilters__miss">${['noprice', 'nophoto', 'both'].map(btn)}</div>`;
+  };
   const filterQs = (f, extra = {}) => { const u = new URLSearchParams(); for (const [k, v] of Object.entries({ ...f, ...extra })) if (v) u.set(k, v); return u.toString(); };
   async function pick(f) {
     await catalog.ensure();
@@ -120,6 +130,10 @@ module.exports = function mount({ db, cfg, auth, render, router, catalog, media,
     if (f.dept) list = list.filter((m) => m.dept === f.dept);
     if (f.kind) list = list.filter((m) => kindOf(m) === f.kind);
     if (f.brand) { const b = f.brand.toLowerCase(); list = list.filter((m) => (m.brand || '').toLowerCase() === b); }
+    if (f.miss === 'noprice') list = list.filter(noPrice);
+    if (f.miss === 'nophoto') list = list.filter(noPhoto);
+    if (f.miss === 'both') list = list.filter((m) => noPrice(m) && noPhoto(m));
+    if (f.miss === 'any') list = list.filter((m) => noPrice(m) || noPhoto(m));
     if (f.show === 'visible') list = list.filter((m) => !m.hidden);
     if (f.show === 'hidden') list = list.filter((m) => m.hidden);
     if (f.show === 'noprice') list = list.filter((m) => m.hideReason === 'no_price');
@@ -284,6 +298,8 @@ module.exports = function mount({ db, cfg, auth, render, router, catalog, media,
   router.get('/products', auth.require('products'), async (req, res, next) => {
     try {
       const f = readFilters(req.query);
+      const missBase = await pick({ ...f, miss: '' });
+      const missC = { noprice: missBase.filter(noPrice).length, nophoto: missBase.filter(noPhoto).length, both: missBase.filter((m) => noPrice(m) && noPhoto(m)).length };
       const list = await pick(f);
       const page = clampInt(req.query.page, 1, 100000, 1);
       const pages = Math.max(1, Math.ceil(list.length / PAGE));
@@ -307,8 +323,10 @@ module.exports = function mount({ db, cfg, auth, render, router, catalog, media,
             <select name="dept" data-autosubmit aria-label="Раздел"><option value="">Все разделы</option>${Object.entries(DEPARTMENTS).map(([k, d]) => html`<option value="${k}" ${f.dept === k ? 'selected' : ''}>${d.title}</option>`)}</select>
             <select name="kind" data-autosubmit aria-label="Откуда"><option value="">Все источники</option>${Object.entries(KINDS).map(([k, t]) => html`<option value="${k}" ${f.kind === k ? 'selected' : ''}>${t}</option>`)}</select>
             <select name="brand" data-autosubmit aria-label="Бренд"><option value="">Все бренды</option>${brands.map((b) => html`<option value="${b}" ${f.brand.toLowerCase() === b.toLowerCase() ? 'selected' : ''}>${b}</option>`)}</select>
+            <select name="miss" data-autosubmit aria-label="Цена и фото">${Object.entries(MISS).map(([k, t]) => html`<option value="${k}" ${f.miss === k ? 'selected' : ''}>${k ? t : 'Цена и фото: любые'}</option>`)}</select>
             <button class="btn" type="submit">Найти</button>
           </div>
+          ${missBar(f, missC)}
           <details class="pfilters__more" ${moreSet(f) ? 'open' : ''}><summary>Ещё фильтры${moreSet(f) ? ' (заданы)' : ''}</summary>
             <div class="filters">
               <select name="stock" data-autosubmit aria-label="Остаток">${Object.entries(STOCK).map(([k, t]) => html`<option value="${k}" ${f.stock === k ? 'selected' : ''}>${t}</option>`)}</select>

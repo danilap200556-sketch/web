@@ -8,6 +8,7 @@ const { writeXlsx } = require('../xlsx');
 const { stockRows, buildReport, STATUS, ISSUES } = require('../stockreport');
 const { msReport, MS_ISSUES } = require('../moysklad');
 const { pager } = require('./layout');
+const { can } = require('./auth');
 
 const PAGE = 100;
 
@@ -61,10 +62,26 @@ module.exports = function mount({ db, auth, render, router, catalog, moysklad, f
             <td>${x.status === 'shown' ? html`${chip('chip--green', 'да')} <a class="link" href="/p/${x.model.slug}" target="_blank" rel="noopener">открыть</a>` : chip('chip--gray', STATUS[x.status] || x.status)}</td></tr>`)}
         </tbody></table></div>
         ${pager('/admin/stock?' + qs(f), page, pages)}` : html`<p class="empty-note">По этим условиям позиций нет.</p>`}
-        <p class="muted">Фото и цену можно добавить в «Все товары» (кнопка на названии). Цены и названия для моделей без названия - файлом:
-          выгрузите список (например, «Без названия»), впишите названия и цены и загрузите файл в «Все товары» → «Загрузить из Excel» с галочкой «Цены».
-          Название сохраняется на сайте, приложение «Склад» не меняется.</p>
+      </section>
+      ${can(req.admin.user.role, 'products') ? (() => {
+        const whName = f.wh ? (summary.find((w) => w.id === Number(f.wh)) || {}).name || '' : '';
+        return html`<section class="card card--pad" id="upload">
+        <h2>Загрузить исправленный файл${whName ? html` - склад «${whName}»` : ''}</h2>
+        <ol class="muted">
+          <li>Выберите склад и что исправлять (например, «Без названия» или «Без цены») и нажмите «Выгрузить в Excel».</li>
+          <li>В файле впишите <b>Название</b> (полностью: «Кроссовки Nike Air Max 90 Triple White») и/или <b>Цену</b>. Заголовки колонок не меняйте.</li>
+          <li>Загрузите файл сюда. ${whName ? html`Применятся только строки склада «${whName}».` : 'Выбран «Все склады» - применятся строки всех складов из файла.'}</li>
+        </ol>
+        <p class="muted">Название сохраняется на сайте (приложение «Склад» не меняется) и задаётся только моделям, у которых на складе вместо названия артикул.
+          Цена - одна на модель, для всех её размеров${can(req.admin.user.role, 'catprices') ? '' : '; менять цены склада может только владелец'}. Товар с названием, ценой и фото сразу появится на сайте.</p>
+        <form class="heromedia__form" action="/admin/products/import${whName ? `?wh=${encodeURIComponent(whName)}` : ''}" method="post" data-hero-upload data-max="${20 * 1024 * 1024}" data-csrf="${req.admin.csrf}">${req.adminCsrf}
+          <label class="field">Файл из этого раздела (.xlsx)<input type="file" name="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required data-hero-file></label>
+          <input type="checkbox" name="prices" checked hidden data-upload-flag>
+          <button class="btn btn--primary" type="submit">Загрузить</button>
+          <progress class="heromedia__progress" max="100" value="0" hidden data-hero-progress></progress>
+          <p class="heromedia__msg heromedia__msg--report" role="status" data-hero-msg></p></form>
       </section>`;
+      })() : ''}`;
       await render(req, res, 'stock', { title: 'Склады', body, wide: true });
     } catch (e) { next(e); }
   });

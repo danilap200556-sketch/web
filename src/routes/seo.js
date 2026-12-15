@@ -7,13 +7,14 @@ const { icon } = require('../icons');
 const { rub, plural } = require('../util');
 const { DEPARTMENTS } = require('../model');
 const { card, photoUrl, countLabel } = require('../shopviews');
+const feeds = require('../feeds');
 
 const SHOW = 24;          // товаров на странице модели
 const CHILDREN = 24;      // плиток моделей на странице раздела или бренда
 const list = (arr, n = 6) => (arr.length > n ? `${arr.slice(0, n).join(', ')} и другие` : arr.join(', '));
 const withBrand = (g) => (g.brand && (g.kind === 'line' || g.kind === 'family') && !g.name.toLowerCase().startsWith(g.brand.toLowerCase()) ? `${g.brand} ${g.name}` : g.name);
 
-module.exports = function mount(app, { catalog, cfg, seo, tracker }, shopCtx, send) {
+module.exports = function mount(app, { catalog, cfg, seo, tracker, settings }, shopCtx, send) {
   const E = DEPARTMENTS.electronics;
   const baseOf = (req) => cfg.publicUrl || `${req.protocol}://${req.get('host')}`;
 
@@ -33,6 +34,27 @@ module.exports = function mount(app, { catalog, cfg, seo, tracker }, shopCtx, se
       xml(res, body);
     } catch (e) { next(e); }
   });
+  // ---------- Товарные фиды: Яндекс (YML) и Google Merchant ----------
+  // Собираются заново, только когда обновился каталог
+  const feedCache = new Map();
+  const feed = (kind) => async (req, res, next) => {
+    try {
+      await catalog.ensure();
+      const base = baseOf(req);
+      const key = `${kind}|${base}`;
+      let c = feedCache.get(key);
+      if (!c || c.at !== catalog.loadedAt) {
+        const st = settings ? await settings.get() : {};
+        const opts = { base, shopName: st.shopName || 'Магазин', company: (st.requisites && st.requisites.name) || st.shopName };
+        c = { at: catalog.loadedAt, body: kind === 'yandex' ? feeds.yml(catalog.models || [], opts) : feeds.google(catalog.models || [], opts) };
+        feedCache.set(key, c);
+      }
+      res.type('application/xml').set('Cache-Control', 'public, max-age=1800').send(c.body);
+    } catch (e) { next(e); }
+  };
+  app.get('/feed/yandex.yml', feed('yandex'));
+  app.get('/feed/google.xml', feed('google'));
+
   // IndexNow: Яндекс проверяет, что ключ принадлежит сайту, скачивая этот файл
   app.get('/indexnow/:key.txt', async (req, res, next) => {
     try {

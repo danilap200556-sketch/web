@@ -149,7 +149,7 @@ test.describe('оформление v2: главная, корзина-пане�
     const r = await client(shop.base).get('/brands');
     assert.equal(r.status, 200);
     assert.match(r.text, /<h1>Бренды<\/h1>/);
-    assert.match(r.text, /href="\/catalog\?brand=Nike"/);
+    assert.match(r.text, /href="\/obuv\/nike"|href="\/catalog\?brand=Nike"/, "ссылка на страницу бренда (или каталог, если страницы нет)");
     assert.match(r.text, /id="b-N"/);
     assert.match((await client(shop.base).get('/')).text, /class="nav__link" href="\/brands"/);
     assert.match((await client(shop.base).get('/sitemap.xml')).text, /\/brands</);

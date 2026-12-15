@@ -448,6 +448,16 @@ const SCHEMA = [
      updated_by TEXT NOT NULL DEFAULT '',
      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
    )`,
+  // Автоподбор фото (src/photoauto.js): что и где искали для моделей без фото, чтобы не искать каждый раз заново
+  `CREATE TABLE IF NOT EXISTS webshop.photo_auto (
+     model_key TEXT PRIMARY KEY,
+     status TEXT NOT NULL,
+     source TEXT NOT NULL DEFAULT '',
+     page_url TEXT NOT NULL DEFAULT '',
+     photos INTEGER NOT NULL DEFAULT 0,
+     note TEXT NOT NULL DEFAULT '',
+     tried_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
 ];
 
 module.exports = { SCHEMA };

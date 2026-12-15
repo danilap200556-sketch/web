@@ -3,7 +3,7 @@ const { DEFAULT_STOP_BRANDS } = require('./settings');
 // Каталог в памяти. Товары, фото и остатки читаются из таблиц приложения «Склад» (только чтение),
 // склеиваются в модели (см. model.js) и обновляются раз в `catalogTtl` секунд или по сигналу
 // (заказ оформлен, админ скрыл модель).
-const { buildModels, DEPARTMENTS } = require('./model');
+const { buildModels, DEPARTMENTS, splitSku } = require('./model');
 const { buildExtModels, SITE_PHOTO_BASE } = require('./ext');
 const { loadOwn, buildOwnModels } = require('./own');
 const { parseSpecs, kindOfTitle, SPEC_FACETS, SPEC_PARAMS, numOf } = require('./specs');
@@ -203,7 +203,7 @@ class Catalog {
 
   async load() {
     const { db } = this;
-    const [prod, photos, reserved, flags, cfg, sitePrices, extRows, ownRows, modelPhotos, preRows] = await Promise.all([
+    const [prod, photos, reserved, flags, cfg, sitePrices, extRows, ownRows, modelPhotos, preRows, siteNames] = await Promise.all([
       db.query(`SELECT p.id, p.sku, p.name, p.description, p.price::float8 AS price, COALESCE(p.market_vendor, '') AS vendor,
                        COALESCE(p.market_category_name, '') AS category, p.created_at, GREATEST(COALESCE(st.q, 0), 0)::int AS qty
                   FROM products p
@@ -219,6 +219,8 @@ class Catalog {
       db.query('SELECT model_key, id FROM webshop.model_photos ORDER BY model_key, position, id').then((r) => r.rows).catch(() => []),
       // Размеры обуви «под заказ», которые уже клали в корзину (src/sizegrid.js)
       db.query('SELECT id, model_key, size FROM webshop.preorder_sizes').then((r) => r.rows).catch(() => []),
+      // Названия сайта для моделей склада без названия (раздел «Склады» → загрузка в «Все товары»)
+      db.query('SELECT model_key, name FROM webshop.model_names').then((r) => r.rows).catch(() => []),
     ]);
     const sitePhotos = new Map();
     for (const r of modelPhotos) {
@@ -230,7 +232,10 @@ class Catalog {
       if (!photoMap.has(r.product_id)) photoMap.set(r.product_id, []);
       photoMap.get(r.product_id).push(r.id);
     }
-    const rows = prod.rows.map((r) => ({ ...r, photos: photoMap.get(r.id) || [] }));
+    const nameMap = new Map(siteNames.map((r) => [r.model_key, r.name]));
+    // Нет названия на складе (пусто или артикул) - название сайта, если задано
+    const noName = (r) => !r.name || !String(r.name).trim() || String(r.name).trim() === String(r.sku).trim();
+    const rows = prod.rows.map((r) => ({ ...r, photos: photoMap.get(r.id) || [], ...(noName(r) && nameMap.has(splitSku(r.sku).key) ? { name: nameMap.get(splitSku(r.sku).key) } : {}) }));
     const resMap = new Map(reserved.map((r) => [r.product_id, r.q]));
     const flagMap = new Map(flags.rows.map((f) => [f.model_key, f]));
 

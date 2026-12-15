@@ -76,6 +76,29 @@ test.describe('отчёт по складам', () => {
     assert.ok(JSON.stringify(j).includes('NONAME-1'), 'про модель без названия - понятная ошибка');
   });
 
+  test('файл «Склады» с названиями для моделей без названия: название сайта, затем цена; склад не меняется', async () => {
+    const cookie = [...owner.c.jar].map(([k, v]) => `${k}=${v}`).join('; ');
+    const res = await fetch(`${shop.base}/admin/stock.xlsx?issue=noname`, { headers: { cookie } });
+    const rows = readXlsx(Buffer.from(await res.arrayBuffer()));
+    assert.deepEqual(rows.slice(1).map((r) => r[1]), ['NONAME-1_40']);
+    const N = rows[0].indexOf('Название'); const P = rows[0].indexOf('Цена');
+    rows[1][N] = 'Кроссовки Nike Air Max 90 Triple White'; rows[1][P] = 14990;
+    const up = await fetch(`${shop.base}/admin/products/import`, { method: 'POST', headers: { cookie, 'content-type': 'application/octet-stream', 'x-csrf-token': owner.csrf, accept: 'application/json' }, body: writeXlsx(rows) });
+    const j = await up.json();
+    assert.equal(up.status, 200, JSON.stringify(j));
+    assert.match(j.report, /Названия заданы у моделей без названия: 1/);
+    await shop.services.catalog.ensure();
+    const m = shop.services.catalog.byKey.get('NONAME-1');
+    assert.ok(m, 'модель появилась в каталоге');
+    assert.equal(m.fullName, 'Кроссовки Nike Air Max 90 Triple White');
+    assert.equal(m.brand, 'Nike');
+    assert.equal(m.price, 14990);
+    assert.ok(!m.hidden);
+    assert.equal((await shop.db.query("SELECT name FROM products WHERE sku = 'NONAME-1_40'")).rows[0].name, 'NONAME-1_40', 'таблица склада не меняется');
+    const t = (await owner.c.get('/admin/stock')).text;
+    assert.match(/<code>NONAME-1_40<\/code>[\s\S]*?<\/tr>/.exec(t)[0], /chip--green">да/);
+  });
+
   test('доступ: владелец, менеджер и контент-менеджер', async () => {
     assert.equal((await manager.c.get('/admin/stock')).status, 200);
     assert.equal((await editor.c.get('/admin/stock')).status, 200);

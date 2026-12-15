@@ -61,7 +61,9 @@ module.exports = function mount({ db, auth, render, router, catalog, moysklad, f
             <td>${x.status === 'shown' ? html`${chip('chip--green', 'да')} <a class="link" href="/p/${x.model.slug}" target="_blank" rel="noopener">открыть</a>` : chip('chip--gray', STATUS[x.status] || x.status)}</td></tr>`)}
         </tbody></table></div>
         ${pager('/admin/stock?' + qs(f), page, pages)}` : html`<p class="empty-note">По этим условиям позиций нет.</p>`}
-        <p class="muted">Фото и цену можно добавить в «Все товары» (кнопка на названии); товары без названия правятся в приложении «Склад».</p>
+        <p class="muted">Фото и цену можно добавить в «Все товары» (кнопка на названии). Цены и названия для моделей без названия - файлом:
+          выгрузите список (например, «Без названия»), впишите названия и цены и загрузите файл в «Все товары» → «Загрузить из Excel» с галочкой «Цены».
+          Название сохраняется на сайте, приложение «Склад» не меняется.</p>
       </section>`;
       await render(req, res, 'stock', { title: 'Склады', body, wide: true });
     } catch (e) { next(e); }

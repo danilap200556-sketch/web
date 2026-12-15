@@ -441,6 +441,13 @@ const SCHEMA = [
      url TEXT PRIMARY KEY,
      sent_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
    )`,
+  // Названия сайта для моделей склада без названия (в приложении «Склад» в названии стоит артикул): задаются загрузкой файла «Склады»
+  `CREATE TABLE IF NOT EXISTS webshop.model_names (
+     model_key TEXT PRIMARY KEY,
+     name TEXT NOT NULL,
+     updated_by TEXT NOT NULL DEFAULT '',
+     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
 ];
 
 module.exports = { SCHEMA };

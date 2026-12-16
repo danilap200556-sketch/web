@@ -301,6 +301,11 @@ function createPhotoAuto({ db, cfg, settings, catalog, fetchPage, fetchPhoto, we
       const { rows } = await db.query('SELECT model_key, status, source, page_url, photos, note, tried_at FROM webshop.photo_auto ORDER BY tried_at DESC LIMIT $1', [limit]);
       return rows;
     },
+    // Не найденные - снова в очередь, не дожидаясь RETRY_DAYS
+    async retryNotFound() {
+      const r = await db.query("DELETE FROM webshop.photo_auto WHERE status <> 'found'");
+      return r.rowCount;
+    },
     async counts() {
       const { rows } = await db.query("SELECT COUNT(*) FILTER (WHERE status = 'found')::int AS found, COUNT(*) FILTER (WHERE status <> 'found')::int AS notfound FROM webshop.photo_auto");
       return rows[0];

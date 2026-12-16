@@ -52,7 +52,7 @@ module.exports = function mount(app, { catalog, cfg, seo, tracker, settings }, s
       res.type('application/xml').set('Cache-Control', 'public, max-age=1800').send(c.body);
     } catch (e) { next(e); }
   };
-  app.get('/feed/yandex.yml', feed('yandex'));
+  // /feed/yandex.yml отдаёт основной фид src/feed.js (разделы ?dept=, ?type=); здесь - только Google
   app.get('/feed/google.xml', feed('google'));
 
   // IndexNow: Яндекс проверяет, что ключ принадлежит сайту, скачивая этот файл

@@ -60,11 +60,11 @@ test.describe('страницы обуви и одежды, фиды', () => {
     for (const u of ['/obuv/nike-dunk-low', '/obuv/nike', '/obuv/krossovki', '/odezhda/stone-island']) assert.ok(sm.includes(`https://shop.test${u}<`), u);
   });
 
-  test('фид Яндекса: предложение на каждый размер в наличии, группа модели, цены, фото, только то, что продаётся', async () => {
-    const r = await get('/feed/yandex.yml');
-    assert.equal(r.status, 200);
-    assert.match(r.headers.get('content-type'), /xml/);
-    const t = r.text;
+  test('фид Яндекса по размерам (src/feeds.js): предложение на каждый размер в наличии, группа модели, цены, фото', async () => {
+    // Адрес /feed/yandex.yml отдаёт основной фид src/feed.js (он уже загружен в Яндекс Бизнес); здесь - вариант по размерам
+    assert.match((await get('/feed/yandex.yml')).text, /<yml_catalog/);
+    await shop.services.catalog.ensure();
+    const t = require('../src/feeds').yml(shop.services.catalog.models, { base: 'https://shop.test', shopName: 'Магазин', company: 'Магазин' });
     assert.match(t, /^<\?xml version="1.0" encoding="UTF-8"\?>\n<yml_catalog date="/);
     assert.match(t, /<category id="1">Обувь<\/category>/);
     const offers = t.match(/<offer [\s\S]*?<\/offer>/g);

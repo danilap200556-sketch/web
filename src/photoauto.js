@@ -1,5 +1,8 @@
 'use strict';
-// Автоподбор фото: моделям без фото сайт сам ищет снимки по артикулу в других магазинах (список - в админке «Автоподбор фото»).
+// Автоподбор фото: моделям без фото сайт сам ищет снимки по артикулу - по всему интернету и в магазинах из списка (админка «Автоподбор фото»).
+//  0) По всему интернету: артикул ищется в Яндексе (Яндекс Поиск API, src/websearch.js), проверяются первые сайты из выдачи
+//     (кроме соцсетей, видео и маркетплейсов с защитой от роботов). Дальше с каждой страницей - как в шагах 2 и 3.
+//     Не подключён ключ или ничего не нашлось - ищем в магазинах из списка.
 //  1) Страница поиска магазина по артикулу (шаблон адреса с {article}); если магазин сразу открыл товар - это он.
 //     Иначе берутся ссылки на товары из выдачи (сначала те, где в адресе или тексте есть артикул).
 //  2) Страница товара подходит, только если на ней написан этот артикул (DD8959-100 = DD8959 100 = dd8959100).
@@ -17,6 +20,9 @@ const RETRY_DAYS = 7;
 const BATCH = 12;                 // моделей за один заход
 const EVERY_MS = 10 * 60 * 1000;  // заходы раз в 10 минут
 const MAX_LINKS = 3;              // сколько товаров из выдачи поиска проверять
+const MAX_WEB = 6;                // сколько сайтов из выдачи Яндекса проверять
+// Сайты, где фото товара не взять: соцсети, видео, поисковики, маркетплейсы с защитой от роботов, объявления (фото не на белом фоне)
+const SKIP_HOSTS = /(^|\.)(youtube\.com|youtu\.be|pinterest\.[a-z.]+|vk\.com|vkvideo\.ru|vk\.ru|instagram\.com|facebook\.com|tiktok\.com|t\.me|telegram\.org|ok\.ru|dzen\.ru|yandex\.[a-z.]+|ya\.ru|google\.[a-z.]+|wikipedia\.org|reddit\.com|avito\.ru|wildberries\.ru|wb\.ru|ozon\.ru|ozon\.com|market\.yandex\.ru|megamarket\.ru|aliexpress\.[a-z.]+|ebay\.[a-z.]+|amazon\.[a-z.]+|stockx\.com|goat\.com|poizon\.com|dewu\.com)$/i;
 
 const DEFAULT_SOURCES = [
   'Street Beat | https://street-beat.ru/search/?q={article}',
@@ -127,7 +133,7 @@ async function isWhiteBackground(buf) {
   } catch { return false; }
 }
 
-function createPhotoAuto({ db, cfg, settings, catalog, fetchPage, fetchPhoto, log = console, now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), gapMs = 3000 }) {
+function createPhotoAuto({ db, cfg, settings, catalog, fetchPage, fetchPhoto, webSearch = null, log = console, now = () => Date.now(), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), gapMs = 3000 }) {
   const state = { timer: null, running: null, robots: new Map(), lastHit: new Map(), stats: { at: 0, done: 0, found: 0 } };
   const conf = async () => ({ ...settings.defaults.photoAuto, ...((await settings.get()).photoAuto || {}) });
 
@@ -166,9 +172,13 @@ function createPhotoAuto({ db, cfg, settings, catalog, fetchPage, fetchPhoto, lo
       }
       if (!candidates.length) { trace.push(`${src.name}: на страницах товаров из выдачи нет артикула ${article}`); return null; }
     }
-    const c = candidates[0];
+    return takePhotos(src.name, candidates[0], trace);
+  }
+
+  // Фото со страницы товара: только на белом фоне, не больше MAX_PHOTOS
+  async function takePhotos(name, c, trace) {
     const imgs = imagesOf(c.html, c.url);
-    if (!imgs.length) { trace.push(`${src.name}: товар найден (${c.url}), но фото на странице не нашлось`); return null; }
+    if (!imgs.length) { trace.push(`${name}: товар найден (${c.url}), но фото на странице не нашлось`); return null; }
     const good = [];
     for (const im of imgs) {
       if (good.length >= MAX_PHOTOS) break;
@@ -178,9 +188,39 @@ function createPhotoAuto({ db, cfg, settings, catalog, fetchPage, fetchPhoto, lo
       const jpg = await preparePhoto(buf);
       if (jpg) good.push(jpg);
     }
-    if (!good.length) { trace.push(`${src.name}: товар найден (${c.url}), но фото не на белом фоне`); return null; }
-    trace.push(`${src.name}: найдено фото на белом фоне: ${good.length} (${c.url})`);
-    return { source: src.name, page: c.url, photos: good };
+    if (!good.length) { trace.push(`${name}: товар найден (${c.url}), но фото не на белом фоне`); return null; }
+    trace.push(`${name}: найдено фото на белом фоне: ${good.length} (${c.url})`);
+    return { source: name, page: c.url, photos: good };
+  }
+
+  // По всему интернету: артикул в Яндексе, затем первые подходящие сайты из выдачи
+  const ownHost = (() => { try { return new URL(cfg.publicUrl).host; } catch { return ''; } })();
+  async function findWeb(article, st, trace) {
+    if (!webSearch || !webSearch.on) { trace.push('Интернет: поиск по всему интернету не подключён (нет ключа Яндекс Поиска на сервере) - ищем только в магазинах из списка'); return null; }
+    const r = await webSearch.search(`"${article}"`, { limit: Number(st.webLimit) || 500 });
+    if (r.error) { trace.push(`Интернет: ${r.error}`); return null; }
+    const urls = [];
+    for (const x of r.results) {
+      let u;
+      try { u = new URL(x.url); } catch { continue; }
+      const host = u.host.replace(/^www\./, '');
+      if (u.host === ownHost || SKIP_HOSTS.test(u.hostname.replace(/^www\./, '')) || urls.filter((y) => y.host === host).length >= 2) continue;
+      urls.push({ url: x.url, host });
+      if (urls.length >= MAX_WEB) break;
+    }
+    if (!urls.length) { trace.push(`Интернет: в Яндексе нет подходящих сайтов с артикулом ${article}`); return null; }
+    trace.push(`Интернет: в Яндексе найдено страниц: ${urls.length} (${[...new Set(urls.map((x) => x.host))].join(', ')})`);
+    for (const x of urls) {
+      try {
+        const p = await page(x.url);
+        if (p.blocked) { trace.push(`${x.host}: страница закрыта правилами сайта (robots.txt)`); continue; }
+        if (p.status !== 200) { trace.push(`${x.host}: страница ответила ${p.status}`); continue; }
+        if (!pageHasArticle(p.html, article)) { trace.push(`${x.host}: на странице нет артикула ${article}`); continue; }
+        const found = await takePhotos(x.host, { url: p.url || x.url, html: p.html }, trace);
+        if (found) return found;
+      } catch (e) { trace.push(`${x.host}: ${e.message}`); }
+    }
+    return null;
   }
 
   async function save(m, found) {
@@ -197,14 +237,17 @@ function createPhotoAuto({ db, cfg, settings, catalog, fetchPage, fetchPhoto, lo
     [key, status, found ? found.source : '', found ? found.page : '', found ? found.photos.length : 0, String(text || '').slice(0, 1000), new Date(now())]);
   }
 
-  // Одна модель: магазины по порядку, до первого найденного
+  // Одна модель: сначала весь интернет (если включено), потом магазины из списка по порядку, до первого найденного
   async function processModel(m, st, { dry = false } = {}) {
     const article = articleOf(m);
     const trace = [];
     if (!article) return { status: 'skip', trace: ['у модели нет артикула, по которому можно искать'] };
-    for (const src of parseSources(st.sources).sources) {
+    const steps = [];
+    if (st.web !== false) steps.push(() => findWeb(article, st, trace));
+    for (const src of parseSources(st.sources).sources) steps.push(() => findIn(src, article, trace).catch((e) => { trace.push(`${src.name}: ${e.message}`); return null; }));
+    for (const step of steps) {
       let found = null;
-      try { found = await findIn(src, article, trace); } catch (e) { trace.push(`${src.name}: ${e.message}`); }
+      try { found = await step(); } catch (e) { trace.push(e.message); }
       if (found) {
         if (!dry) { await save(m, found); await note(m.key, 'found', found, trace.join('\n')); }
         return { status: 'found', found, trace, article };
@@ -246,6 +289,7 @@ function createPhotoAuto({ db, cfg, settings, catalog, fetchPage, fetchPhoto, lo
 
   return {
     conf, parseSources, articleOf, queue, run, processModel,
+    web: () => ({ on: Boolean(webSearch && webSearch.on), used: webSearch ? webSearch.usedToday() : 0, error: webSearch ? webSearch.lastError() : '' }),
     busy: () => Boolean(state.running),
     lastRun: () => state.stats,
     // Проверка одного артикула в админке: где искали и что нашли, без сохранения

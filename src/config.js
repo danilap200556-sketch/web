@@ -78,6 +78,8 @@ function load(env = process.env) {
     },
     // Автоподбор фото для моделей без фото (src/photoauto.js): на боевом сервере включён, PHOTO_AUTO=off выключает
     photoAuto: { enabled: env.PHOTO_AUTO ? env.PHOTO_AUTO !== 'off' : prod },
+    // Яндекс Поиск API (Yandex Cloud): поиск фото по артикулу по всему интернету. API-ключ сервисного аккаунта и ID каталога
+    yandexSearch: { apiKey: (env.YANDEX_SEARCH_API_KEY || '').trim(), folderId: (env.YANDEX_FOLDER_ID || '').trim(), url: (env.YANDEX_SEARCH_URL || '').trim() },
     // МойСклад (moysklad.ru): токен для раздела админки «Склады» - что из складов МойСклад выложено на сайт (только чтение)
     moysklad: { token: (env.MOYSKLAD_TOKEN || '').trim(), apiUrl: (env.MOYSKLAD_API_URL || '').trim() },
     // Второй источник электроники: магазин BAZA (bazaplay.ru). Адреса товаров берутся из их sitemap.xml, цены и фото - из карточек.

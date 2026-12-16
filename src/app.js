@@ -32,6 +32,7 @@ const { createAutopost } = require('./autopost');
 const { createPricebot } = require('./pricebot');
 const { createMoysklad } = require('./moysklad');
 const { createPhotoAuto } = require('./photoauto');
+const { createWebSearch } = require('./websearch');
 const { fetchPage } = require('./photofetch');
 const { createHeroMedia } = require('./heromedia');
 const { createLogo } = require('./logo');
@@ -81,7 +82,8 @@ function createApp(cfg, db, opts = {}) {
   services.seo = createSeo({ db, cfg, catalog, settings, pages, fetchImpl: opts.fetchImpl });   // страницы моделей, карта сайта, IndexNow
   services.moysklad = createMoysklad({ cfg, fetchImpl: opts.fetchImpl, ...(opts.moyskladGapMs !== undefined ? { gapMs: opts.moyskladGapMs } : {}) });   // МойСклад: склады и остатки для админки
   // автоподбор фото для моделей без фото: поиск по артикулу в других магазинах
-  services.photoAuto = createPhotoAuto({ db, cfg, settings, catalog, fetchPage: opts.pageFetch || fetchPage, fetchPhoto: services.photoFetch, ...(opts.photoAutoGapMs !== undefined ? { gapMs: opts.photoAutoGapMs } : {}) });
+  services.webSearch = createWebSearch({ cfg, ...(opts.searchFetch ? { fetchImpl: opts.searchFetch } : {}) });
+  services.photoAuto = createPhotoAuto({ db, cfg, settings, catalog, fetchPage: opts.pageFetch || fetchPage, fetchPhoto: services.photoFetch, webSearch: services.webSearch, ...(opts.photoAutoGapMs !== undefined ? { gapMs: opts.photoAutoGapMs } : {}) });
   app.locals.services = services;
 
   // --- Заголовки безопасности. Скрипты и стили - только свои файлы (без inline).

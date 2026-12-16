@@ -210,5 +210,12 @@ test.describe('поиск фото по всему интернету (Янде�
     assert.equal(st.web, false);
     assert.equal(st.webLimit, 300);
     assert.match((await owner.c.get('/admin/photoauto')).text, /поиск по интернету выключен/);
+    await shop.services.photoAuto.processModel(shop.services.catalog.byKey.get('ZZ99999'), await shop.services.photoAuto.conf());
+    assert.match((await owner.c.get('/admin/photoauto')).text, /Искать заново не найденные \(1\)/);
+    assert.equal((await shop.services.photoAuto.queue(100)).length, 0);
+    const r = await owner.c.post('/admin/photoauto/retry', { _csrf: owner.csrf });
+    assert.equal(r.status, 302);
+    while (shop.services.photoAuto.busy()) await new Promise((ok) => setTimeout(ok, 20));
+    assert.equal((await shop.services.photoAuto.counts()).notfound, 1, 'снова поискали');
   });
 });

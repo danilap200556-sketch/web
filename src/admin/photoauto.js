@@ -38,6 +38,8 @@ module.exports = function mount({ auth, render, router, settings, catalog, photo
         </dl>
         <div class="filters">
           <form method="post" action="/admin/photoauto/run">${req.adminCsrf}<button class="btn btn--primary" type="submit" ${on && !photoAuto.busy() ? '' : 'disabled'}>Искать сейчас</button></form>
+          ${counts.notfound ? html`<form method="post" action="/admin/photoauto/retry">${req.adminCsrf}<button class="btn" type="submit" ${on && !photoAuto.busy() ? '' : 'disabled'}
+            title="Модели, где фото не нашлось, будут искать снова сразу, не дожидаясь 7 дней">Искать заново не найденные (${num(counts.notfound)})</button></form>` : ''}
           <form method="get" action="/admin/photoauto" class="filters">
             <input name="test" value="${tArticle}" placeholder="Артикул, например DD8959-100" maxlength="60" required aria-label="Артикул">
             <button class="btn" type="submit">Проверить артикул</button></form>
@@ -89,6 +91,16 @@ module.exports = function mount({ auth, render, router, settings, catalog, photo
       const limit = Math.min(100000, Math.max(1, Math.round(Number(req.body.webLimit)) || 500));
       await settings.set({ photoAuto: { ...(await photoAuto.conf()), enabled: req.body.enabled === 'on', web: req.body.web === 'on', webLimit: limit, sources: text } });
       res.flash('ok', 'Сохранено');
+      res.redirect('/admin/photoauto');
+    } catch (e) { next(e); }
+  });
+
+  // Не найденные - в очередь сразу (например, после подключения поиска по интернету), затем заход в фоне
+  router.post('/photoauto/retry', auth.require('photoauto'), async (req, res, next) => {
+    try {
+      const n = await photoAuto.retryNotFound();
+      photoAuto.run();
+      res.flash('ok', `Снова в очереди: ${n}. Поиск идёт в фоне - по ${12} моделей каждые 10 минут, обновляйте страницу.`);
       res.redirect('/admin/photoauto');
     } catch (e) { next(e); }
   });

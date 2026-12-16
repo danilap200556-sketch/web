@@ -115,3 +115,100 @@ test.describe('поиск фото для моделей без фото', () =>
     assert.equal(st.sources, `Один | ${a.base}/search/?q={article}`);
   });
 });
+
+test('Яндекс Поиск: разбор выдачи, ошибки, лимит в сутки', async () => {
+  const { parseResults, xmlError, createWebSearch } = require('../src/websearch');
+  const xml = `<yandexsearch><response><results><grouping>
+    <group><doc id="1"><url>https://shop.test/p/dd8959-100?a=1&amp;b=2</url><title>Nike <hlword>DD8959-100</hlword></title></doc></group>
+    <group><doc id="2"><url>ftp://bad</url></doc></group></grouping></results></response></yandexsearch>`;
+  assert.deepEqual(parseResults(xml), [{ url: 'https://shop.test/p/dd8959-100?a=1&b=2', title: 'Nike DD8959-100' }]);
+  assert.deepEqual(xmlError('<error code="15">Искомая комбинация слов нигде не встречается</error>'), { code: 15, text: 'Искомая комбинация слов нигде не встречается' });
+  const off = createWebSearch({ cfg: {} });
+  assert.equal(off.on, false);
+  assert.match((await off.search('x')).error, /не подключён/);
+  let calls = 0;
+  const ws = createWebSearch({ cfg: { yandexSearch: { apiKey: 'k', folderId: 'f' } }, fetchImpl: async () => { calls++; return new Response(JSON.stringify({ rawData: Buffer.from(xml).toString('base64') })); } });
+  assert.equal((await ws.search('a', { limit: 2 })).results.length, 1);
+  await ws.search('b', { limit: 2 });
+  assert.match((await ws.search('c', { limit: 2 })).error, /исчерпан лимит/);
+  assert.equal(calls, 2);
+  assert.equal(ws.usedToday(), 2);
+  const bad = createWebSearch({ cfg: { yandexSearch: { apiKey: 'k', folderId: 'f' } }, fetchImpl: async () => new Response(JSON.stringify({ message: 'Permission denied' }), { status: 403 }) });
+  assert.match((await bad.search('x')).error, /ответил 403: Permission denied.*роль/);
+});
+
+test.describe('поиск фото по всему интернету (Яндекс Поиск API)', () => {
+  let shop; let c; let d; let api; let owner;
+  test.before(async () => {
+    const white = await shot('#ffffff');
+    c = await fakeShop({
+      '/robots.txt': '',
+      '/catalog/ie3437.html': '<p>Это другой товар</p>',
+    });
+    d = await fakeShop({
+      '/robots.txt': 'User-agent: *\nDisallow: /closed',
+      '/closed/ie3437': '<p>IE3437</p>',
+      '/item/adidas-samba-ie3437': `<h1>adidas Samba OG</h1><p>Арт. IE3437</p><meta property="og:image" content="/img/s.jpg">`,
+      '/img/s.jpg': white,
+    });
+    const requests = [];
+    api = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (x) => { body += x; });
+      req.on('end', () => {
+        const j = JSON.parse(body);
+        requests.push({ auth: req.headers.authorization, j });
+        const q = j.query.queryText;
+        const urls = q.includes('IE3437') ? ['https://www.youtube.com/watch?v=1', `${c.base}/catalog/ie3437.html`, `${d.base}/closed/ie3437`, `${d.base}/item/adidas-samba-ie3437`] : [];
+        const xml = urls.length ? `<yandexsearch><response><results><grouping>${urls.map((u) => `<group><doc><url>${u}</url><title>t</title></doc></group>`).join('')}</grouping></results></response></yandexsearch>`
+          : '<yandexsearch><response><error code="15">Искомая комбинация слов нигде не встречается</error></response></yandexsearch>';
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ rawData: Buffer.from(xml).toString('base64') }));
+      });
+    });
+    api.requests = requests;
+    await new Promise((ok) => api.listen(0, '127.0.0.1', ok));
+    const pageFetch = async (url) => { const r = await fetch(url); return { status: r.status, url: r.url, html: r.ok ? await r.text() : '' }; };
+    const photoFetch = async (url) => { const r = await fetch(url); if (!r.ok) throw new Error('нет'); return Buffer.from(await r.arrayBuffer()); };
+    shop = await startShop('photoweb', { PHOTO_AUTO: 'on', YANDEX_SEARCH_API_KEY: 'test-key', YANDEX_FOLDER_ID: 'b1gfolder', YANDEX_SEARCH_URL: `http://127.0.0.1:${api.address().port}/v2/web/search` },
+      { app: { pageFetch, photoFetch, photoAutoGapMs: 0 } });
+    shop.services.photoAuto.stop();
+    await shop.services.settings.set({ photoAuto: { enabled: true, web: true, webLimit: 50, sources: '' } });
+    await addProduct(shop.db, { sku: 'IE3437_42', name: 'Кеды adidas Samba OG', price: 12990, qty: 1, photo: false });
+    await addProduct(shop.db, { sku: 'ZZ99999_42', name: 'Кроссовки Неизвестные', price: 5990, qty: 1, photo: false });
+    owner = await adminLogin(shop.base, 'owner1', 'owner-pass-123');
+    shop.services.catalog.invalidate();
+  });
+  test.after(async () => { await shop.stop(); await c.close(); await d.close(); await new Promise((ok) => api.close(ok)); });
+
+  test('артикул ищется в Яндексе, фото берётся с сайта из выдачи, где есть этот артикул', async () => {
+    const r = await shop.services.photoAuto.run();
+    assert.deepEqual(r, { done: 2, found: 1 });
+    assert.equal(api.requests[0].auth, 'Api-Key test-key');
+    assert.equal(api.requests[0].j.folderId, 'b1gfolder');
+    assert.ok(api.requests.some((x) => x.j.query.queryText === '"IE3437"'));
+    await shop.services.catalog.ensure();
+    assert.equal(shop.services.catalog.byKey.get('IE3437').photos.length, 1);
+    const log = Object.fromEntries((await shop.services.photoAuto.recent(10)).map((x) => [x.model_key, x]));
+    assert.equal(log.IE3437.source, new URL(d.base).host, 'источник - сайт из выдачи');
+    assert.match(log.IE3437.page_url, /\/item\/adidas-samba-ie3437$/);
+    assert.match(log.IE3437.note, /на странице нет артикула IE3437/, 'страница без артикула пропущена');
+    assert.ok(!/youtube/.test(log.IE3437.note), 'видео не открывается');
+    assert.ok(!d.hits.includes('/closed/ie3437'), 'robots.txt соблюдается');
+    assert.equal(log.ZZ99999.status, 'notfound');
+    assert.match(log.ZZ99999.note, /в Яндексе нет подходящих сайтов/);
+  });
+
+  test('админка: поиск по интернету подключён, лимит сохраняется', async () => {
+    let t = (await owner.c.get('/admin/photoauto')).text;
+    assert.match(t, /поиск по интернету подключён · запросов сегодня: 2 из 50/);
+    t = (await owner.c.get('/admin/photoauto?test=IE3437')).text;
+    assert.match(t, /Проверка «IE3437»: нашлось 1 фото/);
+    assert.match(t, /Интернет: в Яндексе найдено страниц/);
+    await owner.c.post('/admin/photoauto', { _csrf: owner.csrf, enabled: 'on', webLimit: '300', sources: '' });
+    const st = await shop.services.photoAuto.conf();
+    assert.equal(st.web, false);
+    assert.equal(st.webLimit, 300);
+    assert.match((await owner.c.get('/admin/photoauto')).text, /поиск по интернету выключен/);
+  });
+});

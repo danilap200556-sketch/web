@@ -71,7 +71,8 @@ function defaults(cfg) {
       wm: { on: true, size: 15, bottom: 5, opacity: 100 },
     },
     // Автоподбор фото: магазины для поиска по артикулу («Название | адрес с {article}»), включить/выключить - в админке
-    photoAuto: { enabled: true, sources: require('./photoauto').DEFAULT_SOURCES },
+    // web - сначала искать по всему интернету (Яндекс Поиск API), webLimit - не больше запросов к поиску в сутки
+    photoAuto: { enabled: true, web: true, webLimit: 500, sources: require('./photoauto').DEFAULT_SOURCES },
     // Прайс электроники в отдельном Telegram-канале (раздел админки «Прайс электроники», src/pricebot.js):
     // посты с ценами по разделам и закреплённое оглавление с кнопками; times - когда обновлять цены (по Москве)
     pricebot: {

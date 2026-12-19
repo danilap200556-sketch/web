@@ -118,8 +118,10 @@ function sizeLine(m, s, st) {
   return line.replace(/\{(US|EU|RU|CM)\}/g, (x) => vals[x]);
 }
 
-function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, log = console, now = () => new Date() }) {
-  const tg = createTg({ cfg, fetchImpl });
+// settingsKey и table - для второй выкладки (электроника в свой канал): свои настройки и свои таблицы очереди и журнала
+function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, log = console, now = () => new Date(), settingsKey = 'autopost', table = 'autopost', token: botToken = '', campaign = 'autopost', noSizes = false }) {
+  const tg = createTg({ cfg, fetchImpl, token: botToken });
+  const T = `webshop.${table}`;
   const { token, viaRelay, ownToken, scrub, call, chatOf } = tg;
   const tz = cfg.tz || 'Europe/Moscow';
   const state = { timer: null, running: false, lastTry: 0 };
@@ -127,11 +129,11 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
 
   // Сохранённые настройки поверх значений по умолчанию (новые поля появляются и у старых сохранённых настроек)
   const conf = async () => {
-    const d = settings.defaults.autopost;
-    const s = (await settings.get()).autopost || {};
+    const d = settings.defaults[settingsKey];
+    const s = (await settings.get())[settingsKey] || {};
     return { ...d, ...s, wm: { ...d.wm, ...(s.wm || {}) } };
   };
-  const linkOf = (m) => `${base()}/p/${m.slug}?utm_source=telegram&utm_medium=channel&utm_campaign=autopost`;
+  const linkOf = (m) => `${base()}/p/${m.slug}?utm_source=telegram&utm_medium=channel&utm_campaign=${campaign}`;
   const articleOf = (m) => (m.own ? m.own.article : m.ext ? '' : m.key);
   const hasSizes = (m) => m.sizes.some((s) => s.qty > 0 && s.size);
 
@@ -151,7 +153,8 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
       '{старая_цена}': m.oldPrice > m.price ? String(Math.round(m.oldPrice)) : '',
       '{скидка}': m.oldPrice > m.price && m.discount ? `−${m.discount}%` : '',
     };
-    const tpl = String(own || (hasSizes(m) ? st.template : st.templateOne) || st.template || '{название}');
+    // noSizes (электроника): один шаблон для всех товаров
+    const tpl = String(own || (noSizes ? st.template : hasSizes(m) ? st.template : st.templateOne) || st.template || '{название}');
     const lines = tpl.replace(/\r/g, '').split('\n').filter((line) => !Object.keys(vals).some((k) => line.includes(k) && !vals[k]));
     return lines.join('\n').replace(/\{[а-я_]+\}/g, (k) => (k in vals ? vals[k] : k)).replace(/\n{3,}/g, '\n\n').trim();
   }
@@ -170,7 +173,7 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
   async function candidates(st, { anyAge = false } = {}) {
     await catalog.ensure();
     const list = (catalog.models || []).filter((m) => m.inStock && m.photos.length && m.price > 0 && matches(m, st));
-    const { rows } = await db.query('SELECT model_key, MAX(posted_at) AS at FROM webshop.autopost_log WHERE ok GROUP BY model_key');
+    const { rows } = await db.query(`SELECT model_key, MAX(posted_at) AS at FROM ${T}_log WHERE ok GROUP BY model_key`);
     const last = new Map(rows.map((r) => [r.model_key, new Date(r.at).getTime()]));
     const repeatMs = anyAge ? 0 : Math.max(1, Number(st.repeatDays) || 30) * 86400_000;
     const t = now().getTime();
@@ -179,20 +182,20 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
     return { list: [...fresh, ...again], last, repeatMs, t };
   }
 
-  // Очередь в базе (webshop.autopost_queue) приводится к каталогу: проданное и не подходящее под фильтры уходит,
+  // Очередь в базе (${T}_queue) приводится к каталогу: проданное и не подходящее под фильтры уходит,
   // новое подходящее встаёт в конец; убранное вручную ждёт срока повтора
   async function sync(st) {
     const { list, last, repeatMs, t } = await candidates(st);
     const ok = new Set(list.map((m) => m.key));
-    const { rows } = await db.query('SELECT model_key, position, removed_at FROM webshop.autopost_queue');
+    const { rows } = await db.query(`SELECT model_key, position, removed_at FROM ${T}_queue`);
     const drop = rows.filter((r) => (r.removed_at ? t - new Date(r.removed_at).getTime() >= repeatMs : !ok.has(r.model_key))).map((r) => r.model_key);
-    if (drop.length) await db.query('DELETE FROM webshop.autopost_queue WHERE model_key = ANY($1)', [drop]);
+    if (drop.length) await db.query(`DELETE FROM ${T}_queue WHERE model_key = ANY($1)`, [drop]);
     const have = new Set(rows.filter((r) => !drop.includes(r.model_key)).map((r) => r.model_key));
     const add = list.filter((m) => !have.has(m.key));
     if (add.length) {
       let pos = rows.filter((r) => !drop.includes(r.model_key)).reduce((a, r) => Math.max(a, Number(r.position)), 0);
       await db.query(
-        `INSERT INTO webshop.autopost_queue (model_key, position) SELECT k, p FROM unnest($1::text[], $2::float8[]) AS x(k, p)
+        `INSERT INTO ${T}_queue (model_key, position) SELECT k, p FROM unnest($1::text[], $2::float8[]) AS x(k, p)
          ON CONFLICT (model_key) DO NOTHING`, [add.map((m) => m.key), add.map(() => ++pos)]);
     }
     return last;
@@ -201,7 +204,7 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
   // Очередь: [{ m, lastAt, caption }] по порядку. anyAge - если очередь пуста, самые давно выложенные (ручная публикация).
   async function queue(st, { limit = 50, anyAge = false } = {}) {
     const last = await sync(st);
-    const { rows } = await db.query('SELECT model_key, caption FROM webshop.autopost_queue WHERE removed_at IS NULL ORDER BY position, added_at, model_key');
+    const { rows } = await db.query(`SELECT model_key, caption FROM ${T}_queue WHERE removed_at IS NULL ORDER BY position, added_at, model_key`);
     const out = [];
     for (const r of rows) {
       const m = catalog.byKey && catalog.byKey.get(r.model_key);
@@ -214,19 +217,19 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
 
   // Действия с очередью из админки: top, up, down, bottom, remove, shuffle; caption - свой текст
   async function move(key, act) {
-    const { rows } = await db.query('SELECT model_key, position FROM webshop.autopost_queue WHERE removed_at IS NULL ORDER BY position, added_at, model_key');
+    const { rows } = await db.query(`SELECT model_key, position FROM ${T}_queue WHERE removed_at IS NULL ORDER BY position, added_at, model_key`);
     const i = rows.findIndex((r) => r.model_key === key);
     if (i < 0) return false;
     const pos = (j) => Number(rows[j].position);
-    if (act === 'top') await db.query('UPDATE webshop.autopost_queue SET position = $2 WHERE model_key = $1', [key, pos(0) - 1]);
-    else if (act === 'bottom') await db.query('UPDATE webshop.autopost_queue SET position = $2 WHERE model_key = $1', [key, pos(rows.length - 1) + 1]);
+    if (act === 'top') await db.query(`UPDATE ${T}_queue SET position = $2 WHERE model_key = $1`, [key, pos(0) - 1]);
+    else if (act === 'bottom') await db.query(`UPDATE ${T}_queue SET position = $2 WHERE model_key = $1`, [key, pos(rows.length - 1) + 1]);
     else if (act === 'up' || act === 'down') {
       const j = act === 'up' ? i - 1 : i + 1;
       if (j < 0 || j >= rows.length) return true;
       // соседи меняются местами; одинаковые позиции разводятся
       const a = pos(i); const b = pos(j);
-      await db.query('UPDATE webshop.autopost_queue SET position = $2 WHERE model_key = $1', [key, a === b ? b + (act === 'up' ? -0.5 : 0.5) : b]);
-      await db.query('UPDATE webshop.autopost_queue SET position = $2 WHERE model_key = $1', [rows[j].model_key, a]);
+      await db.query(`UPDATE ${T}_queue SET position = $2 WHERE model_key = $1`, [key, a === b ? b + (act === 'up' ? -0.5 : 0.5) : b]);
+      await db.query(`UPDATE ${T}_queue SET position = $2 WHERE model_key = $1`, [rows[j].model_key, a]);
     } else return false;
     return true;
   }
@@ -288,10 +291,10 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
     } catch (e) {
       error = scrub(e.message).slice(0, 300);
     }
-    await db.query('INSERT INTO webshop.autopost_log (model_key, chat, message_id, ok, manual, error, posted_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+    await db.query(`INSERT INTO ${T}_log (model_key, chat, message_id, ok, manual, error, posted_at) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
       [m.key, chat, first ? first.message_id : null, !error, manual, error, now()]);
-    if (!error) await db.query('DELETE FROM webshop.autopost_queue WHERE model_key = $1', [m.key]);
-    if (error) log.warn(`[autopost] ${m.key}: ${error}`);
+    if (!error) await db.query(`DELETE FROM ${T}_queue WHERE model_key = $1`, [m.key]);
+    if (error) log.warn(`[${table}] ${m.key}: ${error}`);
     return { ok: !error, error, messageId: first ? first.message_id : null, key: m.key };
   }
 
@@ -305,7 +308,7 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
   async function postedToday() {
     const { day } = local(now());
     const { rows } = await db.query(
-      "SELECT COUNT(*)::int AS n FROM webshop.autopost_log WHERE ok AND NOT manual AND to_char(posted_at AT TIME ZONE $1, 'YYYY-MM-DD') = $2", [tz, day]);
+      `SELECT COUNT(*)::int AS n FROM ${T}_log WHERE ok AND NOT manual AND to_char(posted_at AT TIME ZONE $1, 'YYYY-MM-DD') = $2`, [tz, day]);
     return rows[0].n;
   }
 
@@ -325,7 +328,7 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
       state.lastTry = t.getTime();
       return await publish(next.m, st, { own: next.caption });
     } catch (e) {
-      log.warn(`[autopost] ${scrub(e.message)}`);
+      log.warn(`[${table}] ${scrub(e.message)}`);
       return null;
     } finally {
       state.running = false;
@@ -334,6 +337,7 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
 
   return {
     enabled: () => Boolean(token),
+    noSizes,
     ownToken,
     viaRelay,
     KINDS,
@@ -352,13 +356,13 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
     move,
     upcoming: async (n) => upcoming(await conf(), n),
     async shuffle() {
-      await db.query('UPDATE webshop.autopost_queue SET position = random() * 1000000 WHERE removed_at IS NULL');
+      await db.query(`UPDATE ${T}_queue SET position = random() * 1000000 WHERE removed_at IS NULL`);
     },
     async remove(keys) {
-      if (keys.length) await db.query('UPDATE webshop.autopost_queue SET removed_at = $2 WHERE model_key = ANY($1)', [keys, now()]);
+      if (keys.length) await db.query(`UPDATE ${T}_queue SET removed_at = $2 WHERE model_key = ANY($1)`, [keys, now()]);
     },
     async setCaption(key, text) {
-      await db.query('UPDATE webshop.autopost_queue SET caption = $2 WHERE model_key = $1', [key, String(text || '').slice(0, 2000)]);
+      await db.query(`UPDATE ${T}_queue SET caption = $2 WHERE model_key = $1`, [key, String(text || '').slice(0, 2000)]);
     },
     // Опубликовать конкретный товар из очереди прямо сейчас
     async postKey(key) {
@@ -384,7 +388,7 @@ function createAutopost({ db, cfg, settings, catalog, media, fetchImpl = fetch, 
     // Проверка: бот видит канал и может в нём публиковать
     check: tg.check,
     async recent(limit = 20) {
-      const { rows } = await db.query('SELECT model_key, chat, message_id, ok, manual, error, posted_at FROM webshop.autopost_log ORDER BY id DESC LIMIT $1', [limit]);
+      const { rows } = await db.query(`SELECT model_key, chat, message_id, ok, manual, error, posted_at FROM ${T}_log ORDER BY id DESC LIMIT $1`, [limit]);
       return rows;
     },
     start({ intervalMs = 60_000 } = {}) {

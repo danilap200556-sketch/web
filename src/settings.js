@@ -70,6 +70,16 @@ function defaults(cfg) {
       charts: '',   // размерная сетка для постов (src/autopost.js, parseCharts); пусто - сетки сайта
       wm: { on: true, size: 15, bottom: 5, opacity: 100 },
     },
+    // Автовыкладка электроники в отдельный канал (раздел «Автовыкладка электроники»): те же поля, что у autopost;
+    // по умолчанию - только отдел электроники, 3 поста в день, текст поста - ваше описание и ссылка на сайт
+    autopostEl: {
+      enabled: false, channel: '', mode: 'times', times: ['11:00', '15:00', '19:00'], perDay: 3, from: '11:00', to: '19:00', repeatDays: 30, photos: 5,
+      depts: ['electronics'], types: [], brands: [], kinds: [],
+      template: '{полное_название}\n\nЦена: {цена} ₽\n\n{ссылка}\n\nДля покупки - @kicksolemanager',
+      templateOne: '{полное_название}\n\nЦена: {цена} ₽\n\n{ссылка}\n\nДля покупки - @kicksolemanager',
+      sizeLine: '{US} US / {EU} EU / {RU} RU / {CM} см', sizeFallback: '{EU} EU / {RU} RU', charts: '',
+      wm: { on: true, size: 15, bottom: 5, opacity: 100 },
+    },
     // Автоподбор фото: магазины для поиска по артикулу («Название | адрес с {article}»), включить/выключить - в админке
     // web - сначала искать по всему интернету (Яндекс Поиск API), webLimit - не больше запросов к поиску в сутки
     photoAuto: { enabled: true, web: true, webLimit: 500, sources: require('./photoauto').DEFAULT_SOURCES },

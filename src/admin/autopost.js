@@ -13,13 +13,17 @@ const HELP = [['{название}', 'название товара (как на
   ['{размеры}', 'размеры в наличии, каждый с новой строки'], ['{цена}', 'цена на сайте (со скидкой, если она есть)'],
   ['{старая_цена}', 'цена без скидки (только если есть скидка)'], ['{скидка}', 'скидка в процентах, например −20%'], ['{ссылка}', 'адрес товара на сайте']];
 
-module.exports = function mount({ db, auth, render, router, settings, autopost, catalog, fmt }) {
+// opts: второй раздел на том же коде - «Автовыкладка электроники» (свой канал, расписание, шаблон; настройки settings.autopostEl)
+module.exports = function mount(ctx, { path = '/autopost', svc = ctx.autopost, settingsKey = 'autopost', nav = 'autopost', title = 'Автовыкладка в Telegram' } = {}) {
+  const { db, auth, render, router, settings, catalog, fmt } = ctx;
+  const autopost = svc;
+  const A = `/admin${path}`;
   const chip = (cls, text) => html`<span class="chip ${cls}">${text}</span>`;
   // Подпись поста в админке: тот же HTML Telegram (a и переносы строк); текст уже экранирован при сборке
   const previewHtml = (text) => raw(String(text).replace(/\n/g, '<br>').replace(/<a href=/g, '<a target="_blank" rel="noopener" href='));
   const checks = (name, entries, chosen) => html`<div class="apchecks">${entries.map(([v, t, n]) => html`<label class="check"><input type="checkbox" name="${name}" value="${v}" ${chosen.map((x) => String(x).toLowerCase()).includes(String(v).toLowerCase()) ? 'checked' : ''}><span>${t}${n !== undefined ? html` <small class="muted">${num(n)}</small>` : ''}</span></label>`)}</div>`;
 
-  router.get('/autopost', auth.require('autopost'), async (req, res, next) => {
+  router.get(`${path}`, auth.require('autopost'), async (req, res, next) => {
     try {
       const st = await autopost.conf();
       await catalog.ensure();
@@ -46,14 +50,14 @@ module.exports = function mount({ db, auth, render, router, settings, autopost, 
         <p class="muted">Сайт сам выкладывает товары в ваш Telegram-канал по расписанию: до ${st.photos} фото альбомом с водяным знаком и текст по вашему шаблону.
           Название в посте - ссылка на товар на сайте; цена и размеры берутся с сайта в момент публикации, проданные размеры в пост не попадают.</p>
         <p>${!autopost.enabled() ? chip('chip--amber', 'не задан токен бота') : st.enabled && chat ? chip('chip--green', `включено: ${times.length} в день, сегодня выложено ${today}`) : chip('chip--gray', 'выключено')}
-          ${autopost.enabled() ? html`<span class="muted">Публикует ${autopost.ownToken ? 'бот из AUTOPOST_BOT_TOKEN' : 'бот сайта (TELEGRAM_BOT_TOKEN)'}${autopost.viaRelay ? ', через посредника (AUTOPOST_API_URL)' : ''}.</span>` : ''}</p>
+          ${autopost.enabled() ? html`<span class="muted">Публикует ${autopost.ownToken === 'electronics' ? 'бот электроники (ELECTRONICS_BOT_TOKEN)' : autopost.ownToken ? 'бот из AUTOPOST_BOT_TOKEN' : 'бот сайта (TELEGRAM_BOT_TOKEN)'}${autopost.viaRelay ? ', через посредника (AUTOPOST_API_URL)' : ''}.</span>` : ''}</p>
         ${!autopost.enabled() ? html`<p class="hint">Чтобы публиковать, на сервере в файле <code>.env</code> нужен токен бота: <code>AUTOPOST_BOT_TOKEN=...</code> (ваш бот автопостинга) или <code>TELEGRAM_BOT_TOKEN</code> (бот сайта). После правки пересоберите сайт.</p>` : ''}
       </section>
       <section class="card card--pad">
         <h2>Очередь постов</h2>
         <p class="muted">Посты, которые выйдут в канал, по порядку и с примерным временем${st.enabled ? '' : ' (время появится, когда включите выкладку по расписанию)'}. Текст товара соберётся в момент публикации из свежих остатков и цен.
           Новые подходящие товары встают в конец сами, проданные уходят из очереди. В очереди: <b>${num(all.length)}</b>.</p>
-        ${q.length ? html`<form method="post" action="/admin/autopost/queue" class="aq">${req.adminCsrf}<input type="hidden" name="n" value="${shown}">
+        ${q.length ? html`<form method="post" action="${A}/queue" class="aq">${req.adminCsrf}<input type="hidden" name="n" value="${shown}">
           <div class="filters aq__bar">
             <button class="btn btn--sm" type="submit" name="do" value="remove-selected">Убрать выбранные</button>
             <button class="btn btn--sm" type="submit" name="do" value="shuffle">🔀 Перемешать</button>
@@ -73,16 +77,16 @@ module.exports = function mount({ db, auth, render, router, settings, autopost, 
                 <button class="iconbtn" type="submit" name="do" value="up|${k}" title="Выше">↑</button>
                 <button class="iconbtn" type="submit" name="do" value="down|${k}" title="Ниже">↓</button>
                 <button class="iconbtn" type="submit" name="do" value="bottom|${k}" title="В конец очереди">⤓</button>
-                <a class="iconbtn" href="/admin/autopost/item?key=${encodeURIComponent(k)}" title="Текст поста">✏️</a>
+                <a class="iconbtn" href="${A}/item?key=${encodeURIComponent(k)}" title="Текст поста">✏️</a>
                 <button class="iconbtn" type="submit" name="do" value="post|${k}" title="Опубликовать сейчас" ${autopost.enabled() && chat ? '' : 'disabled'}>🚀</button>
                 <button class="iconbtn" type="submit" name="do" value="remove|${k}" title="Убрать из очереди">🗑</button>
               </div></li>`;
           })}</ol>
-          ${all.length > q.length ? html`<p><a class="btn btn--ghost btn--sm" href="/admin/autopost?n=${shown + 100}">Показать ещё (${num(all.length - q.length)})</a></p>` : ''}
+          ${all.length > q.length ? html`<p><a class="btn btn--ghost btn--sm" href="${A}?n=${shown + 100}">Показать ещё (${num(all.length - q.length)})</a></p>` : ''}
         </form>`
           : html`<p class="empty-note">Очередь пуста: под фильтры не подходит ни один товар в наличии с фото или всё уже выложено недавно.</p>`}
       </section>
-      <form method="post" action="/admin/autopost" class="card card--pad">${req.adminCsrf}
+      <form method="post" action="${A}" class="card card--pad">${req.adminCsrf}
         <h2>Расписание</h2>
         <div class="mform__grid">
           <label class="check field--wide"><input type="checkbox" name="enabled" ${st.enabled ? 'checked' : ''}><span>Выкладывать по расписанию</span></label>
@@ -118,6 +122,9 @@ module.exports = function mount({ db, auth, render, router, settings, autopost, 
         <h2>Формат поста</h2>
         <div class="aptpl">
           <div class="mform__grid">
+            ${autopost.noSizes ? html`<label class="field field--wide">Текст поста: ваше описание и ссылка на сайт <span class="muted">(один для всех товаров; свой текст для отдельного товара - кнопка ✏️ в очереди)</span>
+              <textarea name="template" rows="11" maxlength="2000">${st.template}</textarea></label>
+            <div class="field--wide muted"><p>Подстановки: ${HELP.map(([k, t], i) => html`${i ? '; ' : ''}<code>${k}</code> - ${t}`)}. Строка с подстановкой, которой у товара нет, убирается целиком.</p></div>` : html`
             <label class="field field--wide">Шаблон поста (товар с размерами)<textarea name="template" rows="11" maxlength="2000">${st.template}</textarea></label>
             <label class="field field--wide">Шаблон для товара без размеров (электроника, аксессуары)<textarea name="templateOne" rows="7" maxlength="2000">${st.templateOne}</textarea></label>
             <label class="field field--wide">Строка размера<input name="sizeLine" value="${st.sizeLine}" maxlength="120"></label>
@@ -128,10 +135,10 @@ module.exports = function mount({ db, auth, render, router, settings, autopost, 
               RU можно не писать - тогда возьмётся EU без дробной части минус 1. Строки с <code>#</code> - пояснения. Чтобы вернуть сетки сайта, отметьте:</p>
               <label class="check"><input type="checkbox" name="chartsReset"><span>Вернуть сетку по умолчанию</span></label></div>
             <div class="field--wide muted"><p>Подстановки: ${HELP.map(([k, t], i) => html`${i ? '; ' : ''}<code>${k}</code> - ${t}`)}. В строке размера: <code>{US}</code>, <code>{EU}</code>, <code>{RU}</code>, <code>{CM}</code>
-              (US и см - по размерным сеткам сайта: Nike/Jordan, adidas/Yeezy, New Balance). Строка с подстановкой, которой у товара нет (например, артикул у электроники), убирается целиком.</p></div>
+              (US и см - по размерным сеткам сайта: Nike/Jordan, adidas/Yeezy, New Balance). Строка с подстановкой, которой у товара нет (например, артикул у электроники), убирается целиком.</p></div>`}
           </div>
           ${sample ? html`<div class="appreview"><p class="muted">Так выглядит пост (сохранённый шаблон) на товаре «${sample.fullName || sample.title}»:</p>
-            <div class="apost"><img src="/admin/autopost/preview.jpg?key=${encodeURIComponent(sample.key)}" alt="Первое фото поста со знаком" width="220" height="220"><p>${previewHtml(autopost.captionWith(sample, st))}</p></div></div>` : ''}
+            <div class="apost"><img src="${A}/preview.jpg?key=${encodeURIComponent(sample.key)}" alt="Первое фото поста со знаком" width="220" height="220"><p>${previewHtml(autopost.captionWith(sample, st))}</p></div></div>` : ''}
         </div>
 
         <h2>Водяной знак</h2>
@@ -146,19 +153,19 @@ module.exports = function mount({ db, auth, render, router, settings, autopost, 
       <section class="card card--pad">
         <h2>Свой водяной знак</h2>
         <p class="muted">PNG с прозрачным фоном (например, логотип KICKSOLE), до 5 МБ. Без своего знака ставится знак KS по умолчанию.</p>
-        <form class="heromedia__form" action="/admin/autopost/watermark" method="post" data-hero-upload data-max="${MAX_MARK}" data-csrf="${req.admin.csrf}">${req.adminCsrf}
+        <form class="heromedia__form" action="${A}/watermark" method="post" data-hero-upload data-max="${MAX_MARK}" data-csrf="${req.admin.csrf}">${req.adminCsrf}
           <label class="field">Файл знака (.png)<input type="file" name="file" accept="image/png" required data-hero-file></label>
           <button class="btn btn--primary" type="submit">Загрузить</button>
           <progress class="heromedia__progress" max="100" value="0" hidden data-hero-progress></progress>
           <p class="heromedia__msg" role="status" data-hero-msg></p></form>
-        <form method="post" action="/admin/autopost/watermark/reset">${req.adminCsrf}<button class="btn btn--ghost" type="submit">Вернуть знак по умолчанию</button></form>
+        <form method="post" action="${A}/watermark/reset">${req.adminCsrf}<button class="btn btn--ghost" type="submit">Вернуть знак по умолчанию</button></form>
       </section>
       <section class="card card--pad">
         <h2>Проверка и ручная публикация</h2>
         <p class="muted">Бот должен быть добавлен в канал администратором с правом публиковать сообщения. Если раньше посты выкладывал бот на reg.ru, выключите там расписание (cron), иначе посты будут идти дважды.</p>
         <div class="filters">
-          <form method="post" action="/admin/autopost/check">${req.adminCsrf}<button class="btn" type="submit" ${autopost.enabled() ? '' : 'disabled'}>Проверить канал</button></form>
-          <form method="post" action="/admin/autopost/now">${req.adminCsrf}<button class="btn btn--primary" type="submit" ${autopost.enabled() && chat ? '' : 'disabled'}>Опубликовать следующий сейчас</button></form>
+          <form method="post" action="${A}/check">${req.adminCsrf}<button class="btn" type="submit" ${autopost.enabled() ? '' : 'disabled'}>Проверить канал</button></form>
+          <form method="post" action="${A}/now">${req.adminCsrf}<button class="btn btn--primary" type="submit" ${autopost.enabled() && chat ? '' : 'disabled'}>Опубликовать следующий сейчас</button></form>
           <span class="muted">Ручной пост не уменьшает число постов по расписанию.</span>
         </div>
       </section>
@@ -170,12 +177,12 @@ module.exports = function mount({ db, auth, render, router, settings, autopost, 
             <td>${r.ok ? (pub && r.message_id ? html`<a href="https://t.me/${pub}/${r.message_id}" target="_blank" rel="noopener">пост в канале</a>` : chip('chip--green', 'опубликован')) : html`<span class="warn">${r.error}</span>`}</td></tr>`; })}</tbody></table></div>`
           : html`<p class="empty-note">Пока ничего не выкладывалось.</p>`}
       </section>`;
-      await render(req, res, 'autopost', { title: 'Автовыкладка в Telegram', body, wide: true });
+      await render(req, res, nav, { title, body, wide: true });
     } catch (e) { next(e); }
   });
 
   // Первое фото поста со знаком - для предпросмотра в админке
-  router.get('/autopost/preview.jpg', auth.require('autopost'), async (req, res, next) => {
+  router.get(`${path}/preview.jpg`, auth.require('autopost'), async (req, res, next) => {
     try {
       await catalog.ensure();
       const m = catalog.byKey && catalog.byKey.get(String(req.query.key || ''));
@@ -186,7 +193,7 @@ module.exports = function mount({ db, auth, render, router, settings, autopost, 
   });
 
   const list = (v, max = 200) => [...new Set([].concat(v || []).map((x) => String(x).trim().slice(0, 60)).filter(Boolean))].slice(0, max);
-  router.post('/autopost', auth.require('autopost'), async (req, res, next) => {
+  router.post(`${path}`, auth.require('autopost'), async (req, res, next) => {
     try {
       const b = req.body;
       const int = (v, lo, hi) => { const n = parseInt(String(v ?? '').trim(), 10); return Number.isInteger(n) && n >= lo && n <= hi ? n : null; };
@@ -211,17 +218,17 @@ module.exports = function mount({ db, auth, render, router, settings, autopost, 
       const ch = parseCharts(chartsText);
       if (chartsText && (ch.errors.length || !ch.charts.length)) {
         res.flash('err', `Размерная сетка не сохранена: ${ch.errors.length ? ch.errors.slice(0, 5).join('; ') : 'нет ни одного бренда'}`);
-        return res.redirect('/admin/autopost');
+        return res.redirect(A);
       }
       const err = evenErr || (tm.error ? `Время постов: ${tm.error}` : '') || (v.photos === null ? 'Фото в посте: от 1 до 10'
           : v.repeatDays === null ? 'Повтор: от 1 до 365 дней'
             : v.wmSize === null || v.wmBottom === null || v.wmOpacity === null ? 'Водяной знак: ширина 3-60 %, отступ 0-40 %, непрозрачность 5-100 %'
               : !/\{(полное_)?название\}/.test(template) ? 'В шаблоне поста нужна подстановка {название}'
                 : channel && !/^(@[A-Za-z][A-Za-z0-9_]{3,}|-?\d{5,})$/.test(autopost.chatOf(channel)) ? 'Канал: @имя_канала или числовой номер вида -100…' : '');
-      if (err) { res.flash('err', err); return res.redirect('/admin/autopost'); }
-      if (b.enabled === 'on' && !channel) { res.flash('err', 'Укажите канал, чтобы включить выкладку'); return res.redirect('/admin/autopost'); }
+      if (err) { res.flash('err', err); return res.redirect(A); }
+      if (b.enabled === 'on' && !channel) { res.flash('err', 'Укажите канал, чтобы включить выкладку'); return res.redirect(A); }
       const cur = await autopost.conf();
-      await settings.set({ autopost: {
+      await settings.set({ [settingsKey]: {
         ...cur,
         enabled: b.enabled === 'on', channel, mode, times: tm.times, perDay: mode === 'even' ? perDay : tm.times.length,
         from: mode === 'even' ? b.from : cur.from, to: mode === 'even' ? b.to : cur.to, repeatDays: v.repeatDays, photos: v.photos,
@@ -233,12 +240,12 @@ module.exports = function mount({ db, auth, render, router, settings, autopost, 
         wm: { on: b.wmOn === 'on', size: v.wmSize, bottom: v.wmBottom, opacity: v.wmOpacity },
       } });
       res.flash('ok', 'Сохранено');
-      res.redirect('/admin/autopost');
+      res.redirect(A);
     } catch (e) { next(e); }
   });
 
   // Свой водяной знак: PNG приходит «как есть» (не формой), как фото товаров; токен csrf - в заголовке
-  router.post('/autopost/watermark',
+  router.post(`${path}/watermark`,
     express.raw({ type: () => true, limit: '6mb' }),
     (req, res, nx) => { req.upload = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0); req.body = { _csrf: req.get('x-csrf-token') || '' }; nx(); },
     auth.require('autopost'),
@@ -254,30 +261,30 @@ module.exports = function mount({ db, auth, render, router, settings, autopost, 
       } catch (e) { next(e); }
     });
 
-  router.post('/autopost/watermark/reset', auth.require('autopost'), async (req, res, next) => {
+  router.post(`${path}/watermark/reset`, auth.require('autopost'), async (req, res, next) => {
     try {
       await db.query("DELETE FROM webshop.site_assets WHERE name = 'watermark'");
       res.flash('ok', 'Снова знак по умолчанию');
-      res.redirect('/admin/autopost');
+      res.redirect(A);
     } catch (e) { next(e); }
   });
 
-  router.post('/autopost/check', auth.require('autopost'), async (req, res, next) => {
+  router.post(`${path}/check`, auth.require('autopost'), async (req, res, next) => {
     try {
       const r = await autopost.check((await autopost.conf()).channel);
       res.flash(r.ok ? 'ok' : 'err', r.ok ? `Всё в порядке: бот @${r.bot} может публиковать в «${r.title}»` : `Не получилось: ${r.error}`);
-      res.redirect('/admin/autopost');
+      res.redirect(A);
     } catch (e) { next(e); }
   });
 
   // Действия с очередью: ⤒ ↑ ↓ ⤓, опубликовать, убрать, убрать выбранные, перемешать
-  router.post('/autopost/queue', auth.require('autopost'), async (req, res, next) => {
+  router.post(`${path}/queue`, auth.require('autopost'), async (req, res, next) => {
     try {
       const raw = String(req.body.do || '');
       const i = raw.indexOf('|');
       const act = i < 0 ? raw : raw.slice(0, i);
       const key = i < 0 ? '' : raw.slice(i + 1).slice(0, 300);
-      const back = `/admin/autopost${req.body.n && req.body.n !== '50' ? `?n=${clampInt(req.body.n, 50, 100000, 50)}` : ''}`;
+      const back = `${A}${req.body.n && req.body.n !== '50' ? `?n=${clampInt(req.body.n, 50, 100000, 50)}` : ''}`;
       if (['top', 'up', 'down', 'bottom'].includes(act)) await autopost.move(key, act);
       else if (act === 'remove') { await autopost.remove([key]); res.flash('ok', 'Товар убран из очереди: он вернётся не раньше чем через срок повтора'); }
       else if (act === 'remove-selected') {
@@ -294,18 +301,18 @@ module.exports = function mount({ db, auth, render, router, settings, autopost, 
   });
 
   // Свой текст поста для одного товара из очереди
-  router.get('/autopost/item', auth.require('autopost'), async (req, res, next) => {
+  router.get(`${path}/item`, auth.require('autopost'), async (req, res, next) => {
     try {
       const key = String(req.query.key || '').slice(0, 300);
       const st = await autopost.conf();
       const item = (await autopost.queue({ limit: 100000 })).find((x) => x.m.key === key);
-      if (!item) { res.flash('err', 'Товара уже нет в очереди'); return res.redirect('/admin/autopost'); }
+      if (!item) { res.flash('err', 'Товара уже нет в очереди'); return res.redirect(A); }
       const m = item.m;
-      const tpl = item.caption || (m.sizes.some((z) => z.qty > 0 && z.size) ? st.template : st.templateOne);
+      const tpl = item.caption || (autopost.noSizes || m.sizes.some((z) => z.qty > 0 && z.size) ? st.template : st.templateOne);
       const body = html`<section class="card card--pad">
         <h2>${m.title || m.fullName}</h2>
         <div class="aptpl">
-          <form method="post" action="/admin/autopost/item" class="mform__grid">${req.adminCsrf}<input type="hidden" name="key" value="${m.key}">
+          <form method="post" action="${A}/item" class="mform__grid">${req.adminCsrf}<input type="hidden" name="key" value="${m.key}">
             <label class="field field--wide">Текст поста для этого товара <span class="muted">(подстановки те же, что в шаблоне: {название}, {артикул}, {размеры}, {цена}...)</span>
               <textarea name="caption" rows="12" maxlength="2000">${tpl}</textarea></label>
             <div class="mform__foot">
@@ -313,29 +320,29 @@ module.exports = function mount({ db, auth, render, router, settings, autopost, 
               <button class="btn btn--primary" type="submit">Сохранить</button></div>
             <p class="muted field--wide">${item.caption ? 'Сейчас у товара свой текст.' : 'Сейчас у товара общий шаблон; сохраните, чтобы задать свой.'} Размеры и цена подставятся в момент публикации.</p>
           </form>
-          <div class="appreview"><div class="apost"><img src="/admin/autopost/preview.jpg?key=${encodeURIComponent(m.key)}" alt="" width="220" height="220">
+          <div class="appreview"><div class="apost"><img src="${A}/preview.jpg?key=${encodeURIComponent(m.key)}" alt="" width="220" height="220">
             <p>${previewHtml(autopost.captionWith(m, st, item.caption))}</p></div></div>
         </div></section>`;
-      await render(req, res, 'autopost', { title: 'Текст поста', body, wide: true, actions: html`<a class="btn btn--ghost btn--sm" href="/admin/autopost">К очереди</a>` });
+      await render(req, res, nav, { title: 'Текст поста', body, wide: true, actions: html`<a class="btn btn--ghost btn--sm" href="${A}">К очереди</a>` });
     } catch (e) { next(e); }
   });
 
-  router.post('/autopost/item', auth.require('autopost'), async (req, res, next) => {
+  router.post(`${path}/item`, auth.require('autopost'), async (req, res, next) => {
     try {
       const key = String(req.body.key || '').slice(0, 300);
       const text = req.body.reset === '1' ? '' : String(req.body.caption || '').replace(/\r/g, '').trim();
-      if (text && !/\{(полное_)?название\}/.test(text)) { res.flash('err', 'В тексте нужна подстановка {название}: это ссылка на товар'); return res.redirect(`/admin/autopost/item?key=${encodeURIComponent(key)}`); }
+      if (text && !/\{(полное_)?название\}/.test(text)) { res.flash('err', 'В тексте нужна подстановка {название}: это ссылка на товар'); return res.redirect(`${A}/item?key=${encodeURIComponent(key)}`); }
       await autopost.setCaption(key, text);
       res.flash('ok', text ? 'Свой текст сохранён' : 'Снова общий шаблон');
-      res.redirect(`/admin/autopost/item?key=${encodeURIComponent(key)}`);
+      res.redirect(`${A}/item?key=${encodeURIComponent(key)}`);
     } catch (e) { next(e); }
   });
 
-  router.post('/autopost/now', auth.require('autopost'), async (req, res, next) => {
+  router.post(`${path}/now`, auth.require('autopost'), async (req, res, next) => {
     try {
       const r = await autopost.postNext();
       res.flash(r.ok ? 'ok' : 'err', r.ok ? 'Опубликовано в канале' : `Не опубликовано: ${r.error}`);
-      res.redirect('/admin/autopost');
+      res.redirect(A);
     } catch (e) { next(e); }
   });
 

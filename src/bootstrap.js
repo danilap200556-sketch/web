@@ -2,12 +2,13 @@
 const { hashPassword } = require('./security');
 
 // Первый запуск: способы доставки по умолчанию и владелец админки из ADMIN_USER / ADMIN_PASSWORD
-async function bootstrap({ db, cfg, delivery, carts, writeoff, notifier, partner, bot, autopost, pricebot, pricewatch, seo, moysklad, photoAuto }) {
+async function bootstrap({ db, cfg, delivery, carts, writeoff, notifier, partner, bot, autopost, autopostEl, pricebot, pricewatch, seo, moysklad, photoAuto }) {
   await delivery.ensureDefaults();
   await writeoff.sync();   // очередь списания: заказы «Собран» встают в неё, отменённые снимаются
   writeoff.start();
   partner.start();         // каталог электроники партнёра: обход их сайта в фоне, если включён
   if (autopost) autopost.start();   // автовыкладка в Telegram-канал по расписанию (если включена в админке)
+  if (autopostEl) autopostEl.start();   // автовыкладка электроники в свой канал
   if (pricebot) pricebot.start();   // прайс электроники в Telegram: обновление цен по расписанию (если включено в админке)
   if (pricewatch) pricewatch.start();   // история цен и уведомления покупателей о снижении цены и поступлении
   if (moysklad) moysklad.start();

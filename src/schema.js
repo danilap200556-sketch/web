@@ -380,6 +380,25 @@ const SCHEMA = [
      removed_at TIMESTAMPTZ,
      added_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
    )`,
+  // Автовыкладка электроники в свой канал: такие же журнал и очередь, отдельно от обуви и одежды
+  `CREATE TABLE IF NOT EXISTS webshop.autopost_el_log (
+     id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     model_key TEXT NOT NULL,
+     chat TEXT NOT NULL DEFAULT '',
+     message_id BIGINT,
+     ok BOOLEAN NOT NULL DEFAULT TRUE,
+     manual BOOLEAN NOT NULL DEFAULT FALSE,
+     error TEXT NOT NULL DEFAULT '',
+     posted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS autopost_el_log_key_idx ON webshop.autopost_el_log (model_key, posted_at)`,
+  `CREATE TABLE IF NOT EXISTS webshop.autopost_el_queue (
+     model_key TEXT PRIMARY KEY,
+     position DOUBLE PRECISION NOT NULL,
+     caption TEXT NOT NULL DEFAULT '',
+     removed_at TIMESTAMPTZ,
+     added_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
   // Обувь под заказ: размер, которого нет в наличии (номер в корзине = PRE_BASE + id, src/ext.js), и срок с доплатой в заказе
   `CREATE TABLE IF NOT EXISTS webshop.preorder_sizes (
      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

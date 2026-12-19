@@ -222,6 +222,7 @@ module.exports = function mount(app, services) {
   require('./own')(ctx);
   require('./products')(ctx);
   require('./autopost')(ctx);
+  require('./autopost')(ctx, { path: '/autopost-el', svc: ctx.autopostEl, settingsKey: 'autopostEl', nav: 'autopostEl', title: 'Автовыкладка электроники в Telegram' });
   require('./pricebot')(ctx);
   require('./stock')(ctx);
   require('./photoauto')(ctx);

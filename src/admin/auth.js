@@ -22,6 +22,7 @@ const ACCESS = {
   electronics: ['owner', 'editor'],
   own: ['owner', 'editor'],           // свои товары: добавление, цены, остатки, фото
   autopost: ['owner', 'editor'],      // автовыкладка товаров в Telegram-канал
+  autopostEl: ['owner', 'editor'],    // автовыкладка электроники в свой канал
   pricebot: ['owner', 'editor'],      // прайс электроники в Telegram-канале
   stock: ['owner', 'manager', 'editor'],
   photoauto: ['owner', 'editor'],   // автоподбор фото для моделей без фото   // «Склады»: что со складов выложено на сайт, что нет и почему

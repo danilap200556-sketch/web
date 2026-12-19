@@ -58,7 +58,7 @@ function groupsOf(models, st) {
 }
 
 function createPricebot({ db, cfg, settings, catalog, fetchImpl = fetch, log = console, now = () => new Date(), gapMs = 3100, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) }) {
-  const tg = createTg({ cfg, fetchImpl });
+  const tg = createTg({ cfg, fetchImpl, token: (cfg.notify && cfg.notify.electronicsToken) || '' });   // канал электроники: свой бот, если задан
   const { token, scrub, chatOf } = tg;
   const tz = cfg.tz || 'Europe/Moscow';
   const state = { timer: null, running: null, lastTry: 0 };

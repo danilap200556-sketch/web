@@ -2,11 +2,12 @@
 // Вызовы Telegram Bot API для публикации в каналы (автовыкладка и прайс электроники): тот же бот и тот же посредник.
 // Токен: AUTOPOST_BOT_TOKEN, иначе бот сайта (TELEGRAM_BOT_TOKEN). Адрес: AUTOPOST_API_URL (посредник tg-relay.php на хостинге), иначе Telegram.
 // Токен не попадает в тексты ошибок (scrub).
-function createTg({ cfg, fetchImpl = fetch }) {
-  const token = cfg.notify.autopostToken || cfg.notify.telegramToken || '';
+// token - свой бот для этого канала (ELECTRONICS_BOT_TOKEN у канала электроники), иначе общий
+function createTg({ cfg, fetchImpl = fetch, token: own = '' }) {
+  const token = own || cfg.notify.autopostToken || cfg.notify.telegramToken || '';
   const api = cfg.notify.autopostApi || cfg.notify.telegramApi;
   const viaRelay = Boolean(cfg.notify.autopostApi);
-  const ownToken = Boolean(cfg.notify.autopostToken);
+  const ownToken = own ? 'electronics' : Boolean(cfg.notify.autopostToken);
   const scrub = (s) => (token ? String(s || '').split(token).join('***') : String(s || ''));
 
   async function call(method, body, { form = false } = {}) {

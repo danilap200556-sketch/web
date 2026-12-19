@@ -75,7 +75,9 @@ function createApp(cfg, db, opts = {}) {
   const payments = createPayments({ db, cfg, settings, notifier, fetchImpl: opts.fetchImpl });
   const services = { cfg, db, settings, catalog, delivery, carts, tracker, media, heroMedia, logo, pages, writeoff, notifier, carriers, payments, partner, accounts, sessions, codes, sms, mail, bot, loyalty,
     photoFetch: opts.photoFetch || fetchPhoto };
-  services.autopost = createAutopost({ db, cfg, settings, catalog, media, fetchImpl: opts.fetchImpl });   // автовыкладка в Telegram-канал   // фото по ссылкам из таблицы «Все товары» (в тестах - поддельное)
+  services.autopost = createAutopost({ db, cfg, settings, catalog, media, fetchImpl: opts.fetchImpl });
+  // Вторая выкладка - электроника в свой канал: свои настройки, очередь и журнал; бот - ELECTRONICS_BOT_TOKEN или общий
+  services.autopostEl = createAutopost({ db, cfg, settings, catalog, media, fetchImpl: opts.fetchImpl, settingsKey: 'autopostEl', table: 'autopost_el', token: cfg.notify.electronicsToken, campaign: 'autopost_el', noSizes: true });   // автовыкладка в Telegram-канал   // фото по ссылкам из таблицы «Все товары» (в тестах - поддельное)
   services.pricebot = createPricebot({ db, cfg, settings, catalog, fetchImpl: opts.fetchImpl, ...(opts.pricebotGapMs !== undefined ? { gapMs: opts.pricebotGapMs } : {}) });   // прайс электроники в Telegram-канале
   services.pricewatch = createPriceWatch({ db, cfg, catalog, mail, bot });   // история цен, «сообщить, когда подешевеет / о поступлении»
   services.feed = createFeed({ catalog, settings, cfg });   // товарный фид для Яндекс Директа, «Товаров» Яндекса и VK Рекламы
@@ -236,7 +238,7 @@ function createApp(cfg, db, opts = {}) {
     res.status(500).type('text').send('Что-то пошло не так. Попробуйте ещё раз через минуту.');
   });
 
-  app.locals.shutdown = async () => { services.autopost.stop(); services.pricebot.stop(); services.moysklad.stop(); services.photoAuto.stop(); services.pricewatch.stop(); services.seo.stop(); mediaDisk.stop(); writeoff.stop(); await notifier.stop(); await bot.stop(); await partner.stop(); await tracker.flush(); };
+  app.locals.shutdown = async () => { services.autopost.stop(); services.autopostEl.stop(); services.pricebot.stop(); services.moysklad.stop(); services.photoAuto.stop(); services.pricewatch.stop(); services.seo.stop(); mediaDisk.stop(); writeoff.stop(); await notifier.stop(); await bot.stop(); await partner.stop(); await tracker.flush(); };
   return app;
 }
 

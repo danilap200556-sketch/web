@@ -100,7 +100,9 @@ function compare(l, ls, lt, x) {
   return score;
 }
 
-function findSite(l, idx) {
+// pick - если на сайте несколько одинаково подходящих товаров с разной ценой: 'max' - дороже, 'min' - дешевле, 'avg' - средняя, '' - не трогать
+const PICK_TITLE = { max: 'дороже', min: 'дешевле', avg: 'средняя цена' };
+function findSite(l, idx, { pick = 'max' } = {}) {
   const ls = listingSpecs(l);
   const lt = new Set(tokens([l.brand, l.model, l.title, l.mem, l.ram].join(' ')));
   const bk = brandKey(l.brand);
@@ -112,10 +114,17 @@ function findSite(l, idx) {
   }
   if (!found.length) return { reason: 'нет на сайте' };
   found.sort((a, b) => Number(b.x.m.inStock) - Number(a.x.m.inStock) || b.s - a.s);
-  const top = found.filter((f) => f.x.m.inStock === found[0].x.m.inStock && f.s === found[0].s);
-  const prices = new Set(top.map((f) => Math.round(f.x.m.price)));
-  if (prices.size > 1) return { reason: `на сайте несколько похожих товаров с разной ценой: ${top.slice(0, 3).map((f) => f.x.m.fullName || f.x.m.title).join('; ')}`, models: top.map((f) => f.x.m) };
-  return { m: found[0].x.m, models: top.map((f) => f.x.m) };
+  const top = found.filter((f) => f.x.m.inStock === found[0].x.m.inStock && f.s === found[0].s).map((f) => f.x.m);
+  const prices = top.map((m) => Math.round(m.price));
+  if (new Set(prices).size > 1) {
+    const names = top.slice(0, 3).map((m) => `${m.fullName || m.title} - ${Math.round(m.price)} ₽`).join('; ');
+    if (!PICK_TITLE[pick]) return { reason: `на сайте несколько похожих товаров с разной ценой: ${names}`, models: top };
+    const sorted = top.slice().sort((a, b) => a.price - b.price);
+    const m = pick === 'min' ? sorted[0] : pick === 'max' ? sorted[sorted.length - 1] : sorted[Math.floor((sorted.length - 1) / 2)];
+    const price = pick === 'avg' ? Math.round(prices.reduce((a, b) => a + b, 0) / prices.length / 10) * 10 : Math.round(m.price);
+    return { m, price, models: top, note: `похожих на сайте: ${top.length}, взята цена «${PICK_TITLE[pick]}» (${names})` };
+  }
+  return { m: found[0].x.m, models: top };
 }
 
 const avitoPriceOf = (price, { pct = 0, round = 1 } = {}) => {
@@ -125,7 +134,7 @@ const avitoPriceOf = (price, { pct = 0, round = 1 } = {}) => {
 };
 
 // Сверка: { file, changed, same, missing, stats }
-function reconcile(buf, models, { pct = 0, round = 1, base = '' } = {}) {
+function reconcile(buf, models, { pct = 0, round = 1, base = '', pick = 'max' } = {}) {
   const parsed = parseAvito(buf);
   if (!parsed) return { error: 'Нужен файл Excel (.xlsx) из автозагрузки Авито' };
   if (!parsed.listings.length) return { error: 'В файле нет объявлений: нужны листы с колонками «Название объявления» и «Цена», как в выгрузке автозагрузки Авито' };
@@ -134,44 +143,56 @@ function reconcile(buf, models, { pct = 0, round = 1, base = '' } = {}) {
   const changed = []; const same = [];
   const used = new Set();
   for (const l of parsed.listings) {
-    const r = findSite(l, idx);
+    const r = findSite(l, idx, { pick });
     for (const m of r.models || []) used.add(m.key);
     if (!r.m) { same.push({ l, reason: r.reason }); continue; }
     if (!r.m.inStock) { same.push({ l, m: r.m, reason: 'на сайте нет в наличии' }); continue; }
-    const price = avitoPriceOf(r.m.price, { pct, round });
-    if (price === Math.round(l.price)) { same.push({ l, m: r.m, reason: 'цена уже как на сайте' }); continue; }
+    const price = avitoPriceOf(r.price || r.m.price, { pct, round });
+    if (price === Math.round(l.price)) { same.push({ l, m: r.m, reason: 'цена уже как на сайте', note: r.note }); continue; }
     if (!edits.has(l.sheet)) edits.set(l.sheet, new Map());
     edits.get(l.sheet).set(l.ref, price);
-    changed.push({ l, m: r.m, price });
+    changed.push({ l, m: r.m, price, note: r.note });
   }
   const missing = idx.list.filter((x) => x.m.inStock && !used.has(x.m.key)).map((x) => x.m)
     .sort((a, b) => String(a.type).localeCompare(String(b.type), 'ru') || String(a.brand).localeCompare(String(b.brand), 'ru') || String(a.fullName).localeCompare(String(b.fullName), 'ru'));
   const file = changed.length ? patchXlsx(buf, edits) : buf;
   const reasons = same.reduce((a, x) => { const k = x.reason.startsWith('на сайте несколько') ? 'на сайте несколько похожих товаров' : x.reason; a[k] = (a[k] || 0) + 1; return a; }, {});
-  return { file, changed, same, missing, stats: { listings: parsed.listings.length, changed: changed.length, same: same.length, missing: missing.length, reasons }, base };
+  const picked = changed.filter((x) => x.note).length + same.filter((x) => x.note).length;
+  return { file, changed, same, missing, pct, round, stats: { listings: parsed.listings.length, changed: changed.length, same: same.length, missing: missing.length, reasons, picked }, base };
 }
 
-// Файлы отчёта
+// Таблицы отчёта: { changed, same, missing } - { head, rows, widths }; первая колонка - категория (у объявлений - категория Авито,
+// у «нет на Авито» - категория сайта), по ней отчёт скачивается частями
 const link = (base, m) => (m && m.slug ? `${base}/p/${m.slug}` : '');
-function changedXlsx(rep) {
-  const rows = [['Лист Авито', 'Строка', 'Идентификатор объявления', 'Номер на Авито', 'Название на Авито', 'Старая цена, ₽', 'Новая цена, ₽', 'Разница, ₽', 'Товар на сайте', 'Цена на сайте, ₽', 'Ссылка на сайте', 'Статус на Авито']];
-  for (const x of rep.changed) rows.push([x.l.sheet, x.l.row, x.l.id, x.l.no, x.l.title, x.l.price, x.price, x.price - Math.round(x.l.price), x.m.fullName || x.m.title, Math.round(x.m.price), link(rep.base, x.m), x.l.status]);
-  return writeXlsx(rows, { sheet: 'Цены изменены', widths: [26, 8, 30, 14, 46, 12, 12, 11, 52, 12, 44, 12] });
-}
-function sameXlsx(rep) {
-  const rows = [['Лист Авито', 'Строка', 'Идентификатор объявления', 'Номер на Авито', 'Название на Авито', 'Цена на Авито, ₽', 'Почему не тронуто', 'Товар на сайте', 'Цена на сайте, ₽', 'Ссылка на сайте', 'Статус на Авито']];
-  for (const x of rep.same) rows.push([x.l.sheet, x.l.row, x.l.id, x.l.no, x.l.title, x.l.price, x.reason, x.m ? x.m.fullName || x.m.title : '', x.m ? Math.round(x.m.price) : '', link(rep.base, x.m), x.l.status]);
-  return writeXlsx(rows, { sheet: 'Не тронуты', widths: [26, 8, 30, 14, 46, 12, 40, 52, 12, 44, 12] });
-}
-function missingXlsx(rep, { pct = 0, round = 1 } = {}) {
+const avitoCat = (l) => l.cat || l.sheet;
+function tables(rep) {
   const spec = SPEC_FACETS.filter((f) => f.field);
-  const rows = [['Код товара', 'Категория', 'Бренд', 'Название', ...spec.map((f) => f.title), 'Цена на сайте, ₽', 'Цена для Авито, ₽', 'Ссылка на сайте', 'Фото']];
-  for (const m of rep.missing) {
-    const sp = m.specs || {};
-    rows.push([m.key, m.type || '', m.brand || '', m.fullName || m.title, ...spec.map((f) => (sp[f.field] ? String(sp[f.field]) : '')), Math.round(m.price), avitoPriceOf(m.price, { pct, round }),
-      link(rep.base, m), (m.photos || []).slice(0, 10).map((id) => `${rep.base}${photoUrl(id, 1280)}`).join('\n')]);
-  }
-  return writeXlsx(rows, { sheet: 'Нет на Авито', widths: [22, 18, 14, 52, ...spec.map(() => 13), 12, 12, 44, 50] });
+  return {
+    changed: {
+      head: ['Категория', 'Лист Авито', 'Строка', 'Идентификатор объявления', 'Номер на Авито', 'Название на Авито', 'Старая цена, ₽', 'Новая цена, ₽', 'Разница, ₽', 'Товар на сайте', 'Цена на сайте, ₽', 'Ссылка на сайте', 'Статус на Авито', 'Примечание'],
+      widths: [26, 26, 8, 30, 14, 46, 12, 12, 11, 52, 12, 44, 12, 50],
+      rows: rep.changed.map((x) => [avitoCat(x.l), x.l.sheet, x.l.row, x.l.id, x.l.no, x.l.title, x.l.price, x.price, x.price - Math.round(x.l.price), x.m.fullName || x.m.title, Math.round(x.m.price), link(rep.base, x.m), x.l.status, x.note || '']),
+    },
+    same: {
+      head: ['Категория', 'Лист Авито', 'Строка', 'Идентификатор объявления', 'Номер на Авито', 'Название на Авито', 'Цена на Авито, ₽', 'Почему не тронуто', 'Товар на сайте', 'Цена на сайте, ₽', 'Ссылка на сайте', 'Статус на Авито'],
+      widths: [26, 26, 8, 30, 14, 46, 12, 50, 52, 12, 44, 12],
+      rows: rep.same.map((x) => [avitoCat(x.l), x.l.sheet, x.l.row, x.l.id, x.l.no, x.l.title, x.l.price, x.note ? `${x.reason}; ${x.note}` : x.reason, x.m ? x.m.fullName || x.m.title : '', x.m ? Math.round(x.m.price) : '', link(rep.base, x.m), x.l.status]),
+    },
+    missing: {
+      head: ['Категория', 'Код товара', 'Бренд', 'Название', ...spec.map((f) => f.title), 'Цена на сайте, ₽', 'Цена для Авито, ₽', 'Ссылка на сайте', 'Фото'],
+      widths: [20, 22, 14, 52, ...spec.map(() => 13), 12, 12, 44, 50],
+      rows: rep.missing.map((m) => { const sp = m.specs || {}; return [m.type || 'Другое', m.key, m.brand || '', m.fullName || m.title, ...spec.map((f) => (sp[f.field] ? String(sp[f.field]) : '')), Math.round(m.price), avitoPriceOf(m.price, rep),
+        link(rep.base, m), (m.photos || []).slice(0, 10).map((id) => `${rep.base}${photoUrl(id, 1280)}`).join('\n')]; }),
+    },
+  };
 }
+const SHEET = { changed: 'Цены изменены', same: 'Не тронуты', missing: 'Нет на Авито' };
+// Excel из таблицы отчёта; cat - только эта категория
+function tableXlsx(kind, t, cat = '') {
+  const rows = cat ? t.rows.filter((r) => r[0] === cat) : t.rows;
+  return writeXlsx([t.head, ...rows], { sheet: SHEET[kind] || 'Лист1', widths: t.widths });
+}
+// Категории таблицы со счётом, по убыванию
+const categories = (t) => [...t.rows.reduce((a, r) => a.set(r[0], (a.get(r[0]) || 0) + 1), new Map())].sort((a, b) => b[1] - a[1]);
 
-module.exports = { parseAvito, listingSpecs, indexSite, findSite, reconcile, avitoPriceOf, changedXlsx, sameXlsx, missingXlsx };
+module.exports = { parseAvito, listingSpecs, indexSite, findSite, reconcile, avitoPriceOf, tables, tableXlsx, categories, PICK_TITLE };

@@ -523,6 +523,8 @@ const SCHEMA = [
      same BYTEA,
      missing BYTEA
    )`,
+  // Сверка с Авито: таблицы отчёта (по ним отчёт скачивается целиком или по категориям)
+  'ALTER TABLE webshop.avito_reports ADD COLUMN IF NOT EXISTS tables JSONB',
 ];
 
 module.exports = { SCHEMA };

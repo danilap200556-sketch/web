@@ -380,6 +380,19 @@ const SCHEMA = [
      removed_at TIMESTAMPTZ,
      added_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
    )`,
+  // Сверка с Авито (раздел «Электроника» → «Авито: сверка цен»): загруженный файл автозагрузки, файл с новыми ценами и три отчёта
+  `CREATE TABLE IF NOT EXISTS webshop.avito_reports (
+     id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     created_by TEXT NOT NULL DEFAULT '',
+     pct NUMERIC NOT NULL DEFAULT 0,
+     round_to INTEGER NOT NULL DEFAULT 1,
+     stats JSONB NOT NULL DEFAULT '{}'::jsonb,
+     file BYTEA,
+     changed BYTEA,
+     same BYTEA,
+     missing BYTEA
+   )`,
   // Автовыкладка электроники в свой канал: такие же журнал и очередь, отдельно от обуви и одежды
   `CREATE TABLE IF NOT EXISTS webshop.autopost_el_log (
      id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

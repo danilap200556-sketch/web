@@ -91,7 +91,8 @@
       const big = files.find((f) => f.size > MAX);
       if (big) { msg.textContent = form.dataset.max ? 'Файл «' + big.name + '» больше ' + Math.round(MAX / 1048576) + ' МБ' : photos ? 'Файл «' + big.name + '» больше 12 МБ: уменьшите фото' : 'Файл больше 64 МБ: сожмите видео (1080p, 10-20 секунд)'; return; }
       // галочки-параметры загрузки (например, «одноцветный логотип») уходят в адресе: тело запроса - сам файл
-      const flags = $$('input[data-upload-flag]', form).map((c) => encodeURIComponent(c.name) + '=' + (c.checked ? 1 : 0));
+      const flags = $$('input[data-upload-flag]', form).map((c) => encodeURIComponent(c.name) + '=' + (c.checked ? 1 : 0))
+        .concat($$('[data-upload-param]', form).map((c) => encodeURIComponent(c.name) + '=' + encodeURIComponent(c.value)));   // поля-параметры (наценка, округление)
       bar.hidden = false; bar.value = 0; btn.disabled = true;
       const send = (i) => {
         const f = files[i];

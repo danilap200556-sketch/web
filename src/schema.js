@@ -490,6 +490,39 @@ const SCHEMA = [
      note TEXT NOT NULL DEFAULT '',
      tried_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
    )`,
+  // Те же таблицы автовыкладки электроники и сверки с Авито ещё раз в конце: выше они попали в середину списка,
+  // а сервер выполняет только новые строки в конце (по номеру), поэтому на рабочей базе их не было. Повтор безопасен (IF NOT EXISTS).
+  // Новые изменения базы - только в конец списка.
+  `CREATE TABLE IF NOT EXISTS webshop.autopost_el_log (
+     id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     model_key TEXT NOT NULL,
+     chat TEXT NOT NULL DEFAULT '',
+     message_id BIGINT,
+     ok BOOLEAN NOT NULL DEFAULT TRUE,
+     manual BOOLEAN NOT NULL DEFAULT FALSE,
+     error TEXT NOT NULL DEFAULT '',
+     posted_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE INDEX IF NOT EXISTS autopost_el_log_key_idx ON webshop.autopost_el_log (model_key, posted_at)`,
+  `CREATE TABLE IF NOT EXISTS webshop.autopost_el_queue (
+     model_key TEXT PRIMARY KEY,
+     position DOUBLE PRECISION NOT NULL,
+     caption TEXT NOT NULL DEFAULT '',
+     removed_at TIMESTAMPTZ,
+     added_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+   )`,
+  `CREATE TABLE IF NOT EXISTS webshop.avito_reports (
+     id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     created_by TEXT NOT NULL DEFAULT '',
+     pct NUMERIC NOT NULL DEFAULT 0,
+     round_to INTEGER NOT NULL DEFAULT 1,
+     stats JSONB NOT NULL DEFAULT '{}'::jsonb,
+     file BYTEA,
+     changed BYTEA,
+     same BYTEA,
+     missing BYTEA
+   )`,
 ];
 
 module.exports = { SCHEMA };

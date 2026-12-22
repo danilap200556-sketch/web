@@ -93,11 +93,11 @@ test.describe('таблица цен на электронику в админк
     const csv = await owner.c.get('/admin/electronics/prices.csv');
     assert.equal(csv.status, 200);
     assert.match(csv.headers.get('content-type'), /text\/csv/);
-    assert.match(csv.headers.get('content-disposition'), /attachment; filename="/);
-    assert.ok(csv.text.startsWith('id;Название;Бренд;Закупка партнёра;Закупка вручную;Наценка, %;Ручная цена;Цена на сайте;В наличии'));
+    assert.match(csv.headers.get('content-disposition'), /attachment; filename\*=UTF-8''elektronika-ceny\.csv/);
+    assert.ok(csv.text.startsWith('id;Тип;Название;Бренд;Закупка партнёра;Закупка вручную;Наценка, %;Ручная цена;Цена на сайте;В наличии'));
     const raw = new Uint8Array(await (await fetch(`${shop.base}/admin/electronics/prices.csv`, { headers: { cookie: [...owner.c.jar].map(([k, v]) => `${k}=${v}`).join('; ') } })).arrayBuffer());
     assert.deepEqual([...raw.slice(0, 3)], [0xEF, 0xBB, 0xBF], 'BOM в начале: Excel открывает кириллицу без «кракозябр»');
-    assert.ok(csv.text.includes(`${ids[0]};Смартфон Apple iPhone 17 256GB;Apple;100000;;;111111;111111;да`));
+    assert.ok(csv.text.includes(`${ids[0]};Смартфоны;Смартфон Apple iPhone 17 256GB;Apple;100000;;;111111;111111;да`));
     // загрузка: правим ручную цену и наценку, неизвестный номер и мусор попадают в отчёт, верные строки применяются
     const data = ['id;Ручная цена;Наценка, %', `${ids[0]};;`, `${ids[1]};35000;`, `${ids[2]};;12,5`, '999999;1;', `${ids[0] + 0.5};5;`, `${ids[1]};abc;`].join('\n');
     const r = await owner.c.post('/admin/electronics/prices/import', { _csrf: owner.csrf, data });
@@ -117,6 +117,34 @@ test.describe('таблица цен на электронику в админк
     assert.match((await owner.c.get('/admin/electronics/prices')).text, /Нужна колонка id/);
     await owner.c.post('/admin/electronics/prices/import', { _csrf: owner.csrf, data: `id;Ручная цена\n${ids[0]};\n${ids[1]};\n${ids[2]};` });
     assert.equal((await shop.db.query('SELECT COUNT(*)::int AS n FROM webshop.ext_prices')).rows[0].n, 1, 'осталась только наценка у третьего товара');
+  });
+
+  test('кнопки типа товара, выгрузка .xlsx по типу и загрузка файла обратно', async () => {
+    const cookie = [...owner.c.jar].map(([k, v]) => `${k}=${v}`).join('; ');
+    let t = (await owner.c.get('/admin/electronics/prices')).text;
+    assert.match(t, /href="\/admin\/electronics\/prices\?type=%D0%9D%D0%B0%D1%83%D1%88%D0%BD%D0%B8%D0%BA%D0%B8">🎧 Наушники/);
+    t = (await owner.c.get('/admin/electronics/prices?type=' + encodeURIComponent('Наушники'))).text;
+    assert.match(t, /Sony WH-1000XM6/);
+    assert.doesNotMatch(t, /iPhone 17 256GB/);
+    assert.match(t, /Найдено: <b>1<\/b>/);
+    assert.match(t, /href="\/admin\/electronics\/prices\.xlsx\?type=/);
+    const r = await fetch(`${shop.base}/admin/electronics/prices.xlsx?type=${encodeURIComponent('Смартфоны')}`, { headers: { cookie } });
+    assert.equal(r.status, 200);
+    assert.match(r.headers.get('content-type'), /spreadsheetml/);
+    const { readXlsx, writeXlsx } = require('../src/xlsx');
+    const table = readXlsx(Buffer.from(await r.arrayBuffer()));
+    assert.deepEqual(table[0].slice(0, 3), ['id', 'Тип', 'Название']);
+    assert.equal(table.length, 2, 'только смартфоны');
+    assert.equal(Number(table[1][0]), ids[0]);
+    // правим ручную цену в файле и загружаем обратно
+    const edited = table.map((row, i) => (i === 1 ? row.map((v, j) => (j === 7 ? 123450 : v)) : row));
+    const up = await fetch(`${shop.base}/admin/electronics/prices/import.xlsx`, { method: 'POST', headers: { cookie, 'x-csrf-token': owner.csrf, 'content-type': 'application/octet-stream', accept: 'application/json' }, body: writeXlsx(edited) });
+    const j = await up.json();
+    assert.equal(j.ok, true, JSON.stringify(j));
+    assert.match(j.report, /Обновлено товаров: 1/);
+    assert.equal(Number((await row(ids[0])).manual_price), 123450);
+    const bad = await fetch(`${shop.base}/admin/electronics/prices/import.xlsx`, { method: 'POST', headers: { cookie, 'x-csrf-token': owner.csrf, accept: 'application/json' }, body: 'не excel' });
+    assert.equal(bad.status, 400);
   });
 
   test('доступ только владельцу; без токена CSRF отклоняется', async () => {

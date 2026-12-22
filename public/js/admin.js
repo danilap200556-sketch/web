@@ -108,6 +108,7 @@
           let r = null;
           try { r = JSON.parse(xhr.responseText); } catch (err) { r = null; }
           // Загрузка таблицы или архива: сервер возвращает отчёт - показываем его, страницу не перезагружаем (отчёт бы пропал)
+          if (xhr.status === 200 && r && r.ok && r.reload) { location.reload(); return; }   // отчёт уже на странице (например, сверка с Авито)
           if (xhr.status === 200 && r && r.ok && r.report) { bar.hidden = true; btn.disabled = false; file.value = ''; msg.textContent = r.report + '\n\nОбновите страницу, чтобы увидеть изменения.'; return; }
           if (xhr.status === 200 && r && r.ok) { if (i + 1 < files.length) send(i + 1); else location.reload(); return; }
           fail(((r && r.error) || (xhr.status === 413 ? 'Файл слишком большой' : 'Не удалось загрузить файл. Обновите страницу и попробуйте ещё раз')) + (files.length > 1 ? ' (файл ' + (i + 1) + ' из ' + files.length + ')' : ''));

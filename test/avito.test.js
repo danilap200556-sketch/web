@@ -51,9 +51,9 @@ test.describe('сверка с Авито', () => {
     const up = await fetch(`${shop.base}/admin/electronics/avito?pct=0&round=1`, { method: 'POST', headers: { cookie: cookie(), 'x-csrf-token': owner.csrf, accept: 'application/json' }, body: avitoFile() });
     const j = await up.json();
     assert.equal(j.ok, true, JSON.stringify(j));
-    assert.match(j.report, /Объявлений в файле: 5\. Цены изменены: 1\. Не тронуты: 4/);
-    assert.match(j.report, /Нет на Авито: 1/);
+    assert.equal(j.reload, true, 'страница обновится сама: итог и файлы - в «Последних сверках»');
     const page = (await owner.c.get('/admin/electronics/avito')).text;
+    assert.match(page, /объявлений 5: изменено <b>1<\/b>, не тронуто 4; нет на Авито 1/);
     const id = /\/admin\/electronics\/avito\/(\d+)\/file\.xlsx/.exec(page)[1];
     const get = async (k) => readXlsx(Buffer.from(await (await fetch(`${shop.base}/admin/electronics/avito/${id}/${k}.xlsx`, { headers: { cookie: cookie() } })).arrayBuffer()));
     // файл для Авито: тот же, поменялась только цена оранжевого iPhone
@@ -63,8 +63,8 @@ test.describe('сверка с Авито', () => {
     assert.equal(file[4][4], 'iPhone 17 Pro, 256 ГБ, eSIM');
     const changed = await get('changed');
     assert.equal(changed.length, 2);
-    assert.deepEqual([changed[1][2], Number(changed[1][5]), Number(changed[1][6])], ['TS-IP17P-256-OR', 125000, 119990]);
-    const same = Object.fromEntries((await get('same')).slice(1).map((r) => [r[2], r[6]]));
+    assert.deepEqual([changed[1][0], changed[1][3], Number(changed[1][6]), Number(changed[1][7])], ['Телефоны', 'TS-IP17P-256-OR', 125000, 119990]);
+    const same = Object.fromEntries((await get('same')).slice(1).map((r) => [r[3], r[7]]));
     assert.equal(same['TS-IP17P-256-BL'], 'цена уже как на сайте');
     assert.equal(same['TS-S25U-512'], 'на сайте нет в наличии');
     assert.equal(same['TS-S25-256'], 'нет на сайте', 'S25 - не S25 Ultra');
@@ -72,11 +72,32 @@ test.describe('сверка с Авито', () => {
     const missing = await get('missing');
     assert.equal(missing.length, 2, 'только AirPods: кроссовки - не электроника');
     assert.match(missing[1][3], /AirPods Pro 3/);
+    assert.equal(missing[1][0], 'Наушники');
+    // по категориям: файл только с этой категорией
+    const cat = readXlsx(Buffer.from(await (await fetch(`${shop.base}/admin/electronics/avito/${id}/missing.xlsx?cat=${encodeURIComponent('Наушники')}`, { headers: { cookie: cookie() } })).arrayBuffer()));
+    assert.equal(cat.length, 2);
+    const none = readXlsx(Buffer.from(await (await fetch(`${shop.base}/admin/electronics/avito/${id}/same.xlsx?cat=${encodeURIComponent('Нет такой')}`, { headers: { cookie: cookie() } })).arrayBuffer()));
+    assert.equal(none.length, 1, 'только заголовок');
+  });
+
+  test('несколько похожих товаров с разной ценой: правило «дороже», «дешевле» или не трогать', async () => {
+    const { reconcile, indexSite, findSite } = require('../src/avito');
+    const { parseSpecs } = require('../src/specs');
+    const mk = (key, fullName, price) => ({ key, brand: 'JBL', fullName, title: fullName, price, inStock: true, dept: 'electronics', type: 'Колонки и звук', specs: parseSpecs({ title: fullName }), slug: key });
+    const idx = indexSite([mk('a', 'Колонка JBL Charge 6', 15000), mk('b', 'Портативная колонка JBL Charge 6', 16000)]);
+    const l = { brand: 'JBL', model: '', title: 'JBL Charge 6', mem: '', ram: '', sim: '', color: '' };
+    assert.equal(findSite(l, idx, { pick: 'max' }).price, 16000);
+    assert.equal(findSite(l, idx, { pick: 'min' }).price, 15000);
+    assert.equal(findSite(l, idx, { pick: 'avg' }).price, 15500);
+    assert.match(findSite(l, idx, { pick: '' }).reason, /несколько похожих/);
+    assert.match(findSite(l, idx, { pick: 'max' }).note, /взята цена «дороже»/);
+    assert.equal(typeof reconcile, 'function');
   });
 
   test('наценка и округление; не файл Авито - ошибка', async () => {
     const up = await fetch(`${shop.base}/admin/electronics/avito?pct=5&round=100`, { method: 'POST', headers: { cookie: cookie(), 'x-csrf-token': owner.csrf, accept: 'application/json' }, body: avitoFile() });
-    assert.match((await up.json()).report, /Цены изменены: 2/);
+    assert.equal((await up.json()).ok, true);
+    assert.match((await owner.c.get('/admin/electronics/avito')).text, /наценка 5% · округление до 100 ₽<\/small><\/td>\s*<td>объявлений 5: изменено <b>2<\/b>/);
     const bad = await fetch(`${shop.base}/admin/electronics/avito`, { method: 'POST', headers: { cookie: cookie(), 'x-csrf-token': owner.csrf, accept: 'application/json' }, body: writeXlsx([['a', 'b'], ['1', '2']]) });
     assert.equal(bad.status, 400);
     assert.match((await bad.json()).error, /нет объявлений/);

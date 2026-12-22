@@ -280,6 +280,7 @@ module.exports = function mount({ db, auth, render, fmt, router, settings, partn
       ${sts.map(card)}
       <section class="card card--pad">
         <h2>Цены</h2>
+        <p><a class="btn" href="/admin/electronics/export">Выгрузка для Авито (Excel)</a> <span class="muted">Позиции по категориям и брендам: все характеристики, цвет, цена сайта и цена для Авито.</span></p>
         ${can(req.admin.user.role, 'eprices') ? html`<p><a class="btn btn--primary" href="/admin/electronics/prices">Таблица цен: закупка, наценка, ручная цена</a> <span class="muted">Правьте цены каждого товара вручную, выгружайте и загружайте таблицу из Excel.</span></p>` : ''}
         <p class="muted">Цена на сайте берётся у поставщика. Если вам нужна наценка, задайте её в процентах: она добавляется к цене поставщика и округляется вверх до 10 ₽. Скидка (зачёркнутая цена) тоже пересчитывается. Наценка одна на все источники; для отдельного товара её можно задать в таблице цен.</p>
         <form method="post" action="/admin/electronics/markup" class="mform__grid">${req.adminCsrf}

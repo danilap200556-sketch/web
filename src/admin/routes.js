@@ -219,6 +219,7 @@ module.exports = function mount(app, services) {
   require('./showcase')(ctx);
   require('./pages')(ctx);
   require('./electronics')(ctx);
+  require('./elexport')(ctx);
   require('./own')(ctx);
   require('./products')(ctx);
   require('./autopost')(ctx);

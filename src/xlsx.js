@@ -81,7 +81,24 @@ const textOf = (xml) => unesc((xml.replace(/<rPh\b[\s\S]*?<\/rPh>/g, '').match(/
 
 // Первый лист книги -> массив строк (массив текстовых значений ячеек; пустые ячейки - ''). Числа - как текст без лишних знаков.
 // null - файл не похож на .xlsx.
-function readXlsx(buf, { maxRows = 20000, maxCols = 60 } = {}) {
+// sheet - какой лист: номер по порядку (с 0) или название; по умолчанию первый
+// Листы книги по порядку: [{ name, rid }]
+function sheetList(wb) {
+  return [...String(wb).matchAll(/<sheet\b[^>]*>/g)].map((m) => ({
+    name: unesc((/\bname="([^"]*)"/.exec(m[0]) || [])[1] || ''),
+    rid: (/\br:id="([^"]+)"/.exec(m[0]) || /\bid="([^"]+)"/.exec(m[0]) || [])[1] || '',
+  }));
+}
+// Названия листов файла .xlsx (null - не .xlsx)
+function xlsxSheetNames(buf) {
+  if (!isZip(buf)) return null;
+  try {
+    const f = unzipSync(new Uint8Array(buf), { filter: (x) => x.name === 'xl/workbook.xml' });
+    return f['xl/workbook.xml'] ? sheetList(strFromU8(f['xl/workbook.xml'])).map((x) => x.name) : null;
+  } catch { return null; }
+}
+
+function readXlsx(buf, { maxRows = 20000, maxCols = 60, sheet: want = 0 } = {}) {
   if (!isZip(buf)) return null;
   let files;
   try {
@@ -90,8 +107,11 @@ function readXlsx(buf, { maxRows = 20000, maxCols = 60 } = {}) {
   const get = (name) => (files[name] ? strFromU8(files[name]) : '');
   const wb = get('xl/workbook.xml');
   if (!wb) return null;
-  // Первый лист по порядку в книге: его файл берём из связей книги
-  const firstSheet = /<sheet\b[^>]*\br:id="([^"]+)"/.exec(wb) || /<sheet\b[^>]*\bid="([^"]+)"/.exec(wb);
+  // Нужный лист по порядку в книге (или по названию): его файл берём из связей книги
+  const sheets = sheetList(wb);
+  const pick = typeof want === 'string' ? sheets.find((x) => x.name === want) : sheets[want || 0];
+  if (typeof want === 'string' && !pick) return null;
+  const firstSheet = pick ? [null, pick.rid] : null;
   let path = 'xl/worksheets/sheet1.xml';
   if (firstSheet) {
     const rels = get('xl/_rels/workbook.xml.rels');
@@ -99,7 +119,7 @@ function readXlsx(buf, { maxRows = 20000, maxCols = 60 } = {}) {
     const target = rel && /\bTarget="([^"]+)"/.exec(rel[0]);
     if (target) path = target[1].startsWith('/') ? target[1].slice(1) : `xl/${target[1].replace(/^\.\//, '')}`;
   }
-  const sheet = get(path) || get('xl/worksheets/sheet1.xml');
+  const sheet = get(path) || (want ? '' : get('xl/worksheets/sheet1.xml'));
   if (!sheet) return null;
   const shared = (get('xl/sharedStrings.xml').match(/<si\b[\s\S]*?<\/si>|<si\/>/g) || []).map((si) => (si === '<si/>' ? '' : textOf(si)));
   const out = [];
@@ -143,6 +163,41 @@ function readXlsx(buf, { maxRows = 20000, maxCols = 60 } = {}) {
   return out;
 }
 
+// Поменять значения ячеек в готовом файле .xlsx, ничего больше не трогая (оформление, другие листы, списки):
+// edits - Map(название листа -> Map(«L5» -> число)). Возвращает новый файл; null - не .xlsx.
+function patchXlsx(buf, edits) {
+  if (!isZip(buf)) return null;
+  const files = unzipSync(new Uint8Array(buf));
+  const wb = files['xl/workbook.xml'] ? strFromU8(files['xl/workbook.xml']) : '';
+  const rels = files['xl/_rels/workbook.xml.rels'] ? strFromU8(files['xl/_rels/workbook.xml.rels']) : '';
+  for (const { name, rid } of sheetList(wb)) {
+    const cells = edits.get(name);
+    if (!cells || !cells.size) continue;
+    const rel = new RegExp(`<Relationship\\b[^>]*\\bId="${rid.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}"[^>]*>`).exec(rels);
+    const target = rel && /\bTarget="([^"]+)"/.exec(rel[0]);
+    if (!target) continue;
+    const path = target[1].startsWith('/') ? target[1].slice(1) : `xl/${target[1].replace(/^\.\//, '')}`;
+    if (!files[path]) continue;
+    let xml = strFromU8(files[path]);
+    for (const [ref, value] of cells) {
+      const cell = new RegExp(`<c\\b([^>]*?)\\br="${ref}"([^>]*?)(?:/>|>[\\s\\S]*?</c>)`);
+      const fresh = (attrs) => `<c r="${ref}"${(/\bs="\d+"/.exec(attrs) || [''])[0] ? ` ${(/\bs="\d+"/.exec(attrs))[0]}` : ''}><v>${Number(value)}</v></c>`;
+      if (cell.test(xml)) { xml = xml.replace(cell, (m, a, b) => fresh(`${a} ${b}`)); continue; }
+      // ячейки нет - вставляем в свою строку по порядку колонок
+      const rowN = /\d+$/.exec(ref)[0];
+      const row = new RegExp(`(<row\\b[^>]*\\br="${rowN}"[^>]*>)([\\s\\S]*?)(</row>)`).exec(xml);
+      if (!row) continue;
+      const col = colIndex(/^[A-Z]+/.exec(ref)[0]);
+      let inner = row[2];
+      const after = [...inner.matchAll(/<c\b[^>]*\br="([A-Z]+)\d+"/g)].find((x) => colIndex(x[1]) > col);
+      inner = after ? inner.slice(0, after.index) + fresh('') + inner.slice(after.index) : inner + fresh('');
+      xml = xml.slice(0, row.index) + row[1] + inner + row[3] + xml.slice(row.index + row[0].length);
+    }
+    files[path] = strToU8(xml);
+  }
+  return Buffer.from(zipSync(files, { level: 6 }));
+}
+
 // Дата из ячейки: «2026-12-31», «31.12.2026» или число дней Excel (45000) -> «ГГГГ-ММ-ДД»; пусто -> ''; иначе null
 function cellDate(v) {
   const t = String(v ?? '').trim();
@@ -159,4 +214,4 @@ function cellDate(v) {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === iso ? iso : null;
 }
 
-module.exports = { writeXlsx, readXlsx, cellDate, isZip, colName };
+module.exports = { writeXlsx, readXlsx, xlsxSheetNames, patchXlsx, cellDate, isZip, colName };

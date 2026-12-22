@@ -220,6 +220,7 @@ module.exports = function mount(app, services) {
   require('./pages')(ctx);
   require('./electronics')(ctx);
   require('./elexport')(ctx);
+  require('./avito')(ctx);
   require('./own')(ctx);
   require('./products')(ctx);
   require('./autopost')(ctx);
